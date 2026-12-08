@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { api, ME_KEY } from '@/api/client'
 import { clearPendingInvite } from '@/features/invitations/invitationsApi'
+import { forgetThisDevice } from '@/features/push/pushApi'
 
 export type User = {
    id: string
@@ -18,6 +19,8 @@ export type User = {
    birthday: string | null
    /** IANA zone, saved from the browser (reminder digest at 08:00 local). */
    timezone: string | null
+   /** Which push notifications this person wants (all their devices). */
+   notifications: { sniff: boolean }
 }
 
 export type SignupInput = {
@@ -101,6 +104,8 @@ export function useLogout() {
    const queryClient = useQueryClient()
    return useMutation({
       mutationFn: async () => {
+         // Best effort: signing out must work even when the push cleanup can't (offline, blocked).
+         await forgetThisDevice().catch((error: unknown) => console.warn('Couldn’t remove this device’s notifications', error))
          await api.post('/auth/logout')
       },
       // Forget everything cached for this person.

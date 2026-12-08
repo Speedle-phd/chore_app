@@ -24,6 +24,11 @@ const userSchema = new Schema(
       handle: { type: String, default: null, lowercase: true, trim: true },
       /** Opt-in: others may find this account by its exact @handle. */
       findableByHandle: { type: Boolean, default: false },
+      /** Which push notifications this person wants (on all their devices). Phase 6 adds more kinds. */
+      notifications: {
+         type: new Schema({ sniff: { type: Boolean, default: true } }, { _id: false }),
+         default: () => ({}),
+      },
       /** Household shown after login; validated against memberships on read. */
       lastHouseholdId: { type: Types.ObjectId, ref: 'Household', default: null },
    },

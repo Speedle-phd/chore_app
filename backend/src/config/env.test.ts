@@ -15,6 +15,18 @@ describe('loadEnv', () => {
       expect(env.MAILER_URL).toBe('http://mailer:8000')
    })
 
+   it('push is off without VAPID keys, also when Compose passes them empty', () => {
+      expect(loadEnv(valid).vapid).toBeNull()
+      expect(loadEnv({ ...valid, VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', VAPID_SUBJECT: '' }).vapid).toBeNull()
+   })
+
+   it('takes all three VAPID settings together, or none', () => {
+      const vapid = { VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv', VAPID_SUBJECT: 'mailto:admin@example.test' }
+      expect(loadEnv({ ...valid, ...vapid }).vapid).toEqual({ publicKey: 'pub', privateKey: 'priv', subject: 'mailto:admin@example.test' })
+      expect(() => loadEnv({ ...valid, ...vapid, VAPID_PRIVATE_KEY: '' })).toThrowError(/Set all three VAPID_\* variables/)
+      expect(() => loadEnv({ ...valid, ...vapid, VAPID_SUBJECT: 'admin@example.test' })).toThrowError(/mailto: or https:/)
+   })
+
    it('coerces PORT from a string', () => {
       expect(loadEnv({ ...valid, PORT: '4000' }).PORT).toBe(4000)
    })

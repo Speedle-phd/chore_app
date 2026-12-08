@@ -56,6 +56,10 @@ services:
       TRUST_PROXY: "1"
       MAILER_URL: http://mailer:8000
       MAILER_KEY: ${MAILER_KEY:?Set MAILER_KEY (at least 32 characters)}
+      # Optional Web Push keys (all three or none; without them push is off).
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     volumes:
       - avatar_uploads:/app/uploads
     depends_on:

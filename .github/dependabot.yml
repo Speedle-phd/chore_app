@@ -17,6 +17,9 @@ updates:
       - dependency-name: ical-generator
       - dependency-name: node-ical
       - dependency-name: uqr
+      # 4.x is ESM-only without types; the backend is CommonJS (docs/plans/holidays-packing-pwa.md).
+      - dependency-name: web-push
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: pip
     directory: '/mailer'

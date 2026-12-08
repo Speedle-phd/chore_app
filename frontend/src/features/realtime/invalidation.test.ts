@@ -16,4 +16,9 @@ describe('householdKeys', () => {
       expect(householdKeys('h1', ['rewards'])).toEqual({ now: [['household', 'h1', 'rewards']], later: [] })
       expect(householdKeys('h1', ['household']).now).toContainEqual(['household', 'h1', 'stats'])
    })
+
+   it('refreshes who can be sniffed on device or switch changes', () => {
+      expect(householdKeys('h1', ['sniff'])).toEqual({ now: [['household', 'h1', 'sniff']], later: [] })
+      expect(householdKeys('h1', ['household']).now).toContainEqual(['household', 'h1', 'sniff'])
+   })
 })

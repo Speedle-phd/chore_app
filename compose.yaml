@@ -36,6 +36,10 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       MAILER_URL: http://mailer:8000
       MAILER_KEY: ${MAILER_KEY:?Set MAILER_KEY in .env (at least 32 characters)}
+      # Optional Web Push keys (all three or none; without them push is off).
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     depends_on:
       mongo:
         condition: service_healthy

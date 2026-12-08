@@ -1,6 +1,9 @@
 import path from 'node:path'
 import { z } from 'zod'
 
+/** Optional variable; Compose passes an unset one as an empty string. */
+const unsetIfEmpty = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional())
+
 const envSchema = z.object({
    NODE_ENV: z
       .enum(['development', 'test', 'production'])
@@ -39,6 +42,19 @@ const envSchema = z.object({
    /** Internal URL of the mailer service (not reachable from outside Compose). */
    MAILER_URL: z.url().default('http://mailer:8000'),
    MAILER_KEY: z.string().min(32, 'MAILER_KEY must be at least 32 characters'),
+   /**
+    * Web Push (VAPID) keys from `npx web-push generate-vapid-keys`, and a contact for the push
+    * services (`mailto:…` or the site's URL). Optional: without them push is off and the app says so.
+    */
+   VAPID_PUBLIC_KEY: unsetIfEmpty(z.string()),
+   VAPID_PRIVATE_KEY: unsetIfEmpty(z.string()),
+   VAPID_SUBJECT: unsetIfEmpty(z.string().regex(/^(mailto:|https:\/\/)/, 'VAPID_SUBJECT must start with mailto: or https://')),
+}).transform(({ VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject, ...env }, ctx) => {
+   if ((publicKey || privateKey || subject) && !(publicKey && privateKey && subject)) {
+      ctx.addIssue({ code: 'custom', path: ['VAPID_PUBLIC_KEY'], message: 'Set all three VAPID_* variables, or none (push off).' })
+      return z.NEVER
+   }
+   return { ...env, vapid: publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null }
 })
 
 export type Env = z.infer<typeof envSchema>

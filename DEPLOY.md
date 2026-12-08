@@ -53,6 +53,21 @@ docker compose -f compose.prod.yaml --env-file .env.production ps   # all "healt
 
 Open `https://<your domain>` and create your account.
 
+**Push notifications (optional):** Account → Notifications and Board → Anschnuffeln need a VAPID
+key pair. Generate it once and keep it: new keys cut off every device that turned notifications on.
+
+```bash
+docker run --rm node:24-alpine npx --yes web-push@3.6.7 generate-vapid-keys
+# put both keys into .env.production, plus how the push services can reach you:
+#   VAPID_PUBLIC_KEY=…  VAPID_PRIVATE_KEY=…  VAPID_SUBJECT=mailto:you@example.org (or https://<your domain>)
+# then restart the backend (behind nginx: leave out -f, see "Updates"):
+docker compose -f compose.prod.yaml --env-file .env.production up -d backend
+```
+
+Without the keys everything else works and the app says "Push notifications aren't set up on this
+server". The backend needs outbound HTTPS to the browsers' push services (Google FCM, Mozilla,
+Microsoft WNS, Apple).
+
 The mailer refuses to start without SMTP settings, and refuses to send a
 password unencrypted (`SMTP_STARTTLS` must be `true` when `SMTP_USER` is set),
 so a misconfiguration shows up immediately instead of mails silently failing.
@@ -249,8 +264,8 @@ Never run `down -v` on the production stack: `-v` deletes these volumes.
 - **Rate limits** see each visitor's real IP because the backend trusts exactly
   one proxy hop (`TRUST_PROXY=1`, Caddy; two behind nginx, see above). Don't
   publish the backend port directly.
-- **One backend instance.** Live updates (Socket.IO) and the in-memory rate
-  limiter assume a single backend container. Scaling out needs a shared adapter
+- **One backend instance.** Live updates (Socket.IO), the in-memory rate
+  limiter and the Anschnuffeln cooldown assume a single backend container. Scaling out needs a shared adapter
   (e.g. Redis) first.
 - **Trying it locally:** `DOMAIN=localhost` works; Caddy then uses a local test
   certificate, so the browser shows a certificate warning.

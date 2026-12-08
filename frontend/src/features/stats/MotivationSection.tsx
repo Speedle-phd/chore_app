@@ -9,9 +9,10 @@ const OPTIONS = [
    { key: 'streaks', label: 'Streaks', hint: 'Show how many days in a row someone did chores.' },
    { key: 'badges', label: 'Badges', hint: 'Award badges for milestones (first chore, 7-day streak, …).' },
    { key: 'rewards', label: 'Rewards', hint: 'Let people spend their chore points on rewards you set (Chores → Rewards).' },
+   { key: 'sniff', label: 'Anschnuffeln', hint: 'Let people send each other a playful push notification (Board → Anschnuffeln).' },
 ] as const
 
-/** Settings: switch the leaderboard, streaks, badges and rewards on or off for the household. */
+/** Settings: switch the leaderboard, streaks, badges, rewards and Anschnuffeln on or off for the household. */
 export function MotivationSection({ household }: { household: Household }) {
    const save = useSetMotivation(household.id)
    const allowed = canManage(household.role)

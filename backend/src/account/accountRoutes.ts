@@ -8,7 +8,9 @@ import { BadRequestError, ConflictError, TooManyRequestsError, UnauthorizedError
 import upload from '../middleware/avatarUpload'
 import { isTimeZone } from '../domain/recurrence'
 import { birthdaySchema } from '../households/householdSchemas'
+import { Membership } from '../models/membershipModel'
 import { User } from '../models/userModel'
+import { realtime } from '../socket/realtime'
 import type { AccountService } from './accountService'
 
 /** 3–30 characters: letters, digits, dot, underscore; stored lowercase. */
@@ -29,6 +31,7 @@ const updateSchema = z
       timezone: z.string().max(64).refine(isTimeZone, 'Unknown time zone.').optional(),
    })
    .strict()
+const notificationsSchema = z.object({ sniff: z.boolean() }).strict()
 const deleteSchema = z.object({ password: z.string().min(1, 'Enter your password.').max(256) })
 
 const userIdOf = (req: Request) => {
@@ -59,6 +62,16 @@ export function createAccountRoutes(account: AccountService, sessions: Sessions)
          if ((error as { code?: number }).code === 11000) throw new ConflictError('That handle is already taken.')
          throw error
       }
+      res.json(userView(user))
+   })
+
+   /** Which push notifications I want (all my devices). */
+   router.patch('/notifications', async (req, res) => {
+      const { sniff } = notificationsSchema.parse(req.body)
+      const user = await User.findByIdAndUpdate(userIdOf(req), { $set: { 'notifications.sniff': sniff } }, { returnDocument: 'after' })
+      if (!user) throw new UnauthorizedError('Not signed in')
+      // Whether I can be sniffed changed for everyone in my households.
+      for (const hid of await Membership.distinct('householdId', { userId: user._id })) realtime.householdChanged(hid, 'sniff')
       res.json(userView(user))
    })
 

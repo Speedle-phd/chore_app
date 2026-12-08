@@ -8,6 +8,8 @@ import { createHouseholdInvitationRoutes } from '../invitations/invitationRoutes
 import type { InvitationService } from '../invitations/invitationService'
 import { createHouseholdGuestRoutes } from '../guest/guestRoutes'
 import type { GuestService } from '../guest/guestService'
+import { createSniffRoutes } from '../sniff/sniffRoutes'
+import type { SniffService } from '../sniff/sniffService'
 import { createHouseholdIcalRoutes } from '../ical/icalRoutes'
 import type { IcalService } from '../ical/icalService'
 import { createShoppingRoutes } from '../shopping/shoppingRoutes'
@@ -51,6 +53,7 @@ export function createHouseholdRoutes(
    packing: PackingService,
    importLimit: RequestHandler,
    guest: GuestService,
+   sniff: SniffService,
 ) {
    const router = Router()
 
@@ -108,6 +111,7 @@ export function createHouseholdRoutes(
    one.use('/posts', createPinboardRoutes(createPinboardService()))
    one.use('/chat', createChatRoutes(createChatService()))
    one.use('/guest', createHouseholdGuestRoutes(guest))
+   one.use('/sniff', createSniffRoutes(sniff))
 
    one.get('/members', async (req, res) => {
       res.json(await households.listMembers(me(req)))

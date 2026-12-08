@@ -34,6 +34,10 @@ import { createMailer, type SendMail } from './mail/mailer'
 import { csrfProtection } from './middleware/csrf'
 import { errorHandler } from './middleware/errorHandler'
 import { notFound } from './middleware/notFound'
+import { createPushRoutes } from './push/pushRoutes'
+import { createPushSender, type SendPush } from './push/pushSender'
+import { createPushService } from './push/pushService'
+import { createSniffService } from './sniff/sniffService'
 
 export function corsOptions(env: Pick<Env, 'APP_URL'>) {
    return {
@@ -59,6 +63,8 @@ export type AppDeps = {
    guestPageLimit?: number
    /** Tests only: addresses the recipe importer may fetch despite the SSRF rules (a local test server). */
    allowFetchAddress?: (address: string) => boolean
+   /** Tests only: a fake Web Push sender (push then counts as set up, whatever the VAPID keys). */
+   sendPush?: SendPush
 }
 
 /** Builds the HTTP app without starting a server or connecting to MongoDB (testable). */
@@ -105,6 +111,10 @@ export function createApp(env: Env, deps: AppDeps = {}) {
    const shopping = createShoppingService()
    const guest = createGuestService({ appUrl: env.APP_URL })
    const account = createAccountService({ households, sessions, avatarDir: env.AVATAR_UPLOAD_DIR })
+   const push = createPushService({
+      sendPush: deps.sendPush ?? (env.vapid ? createPushSender(env.vapid) : null),
+      publicKey: env.vapid?.publicKey ?? (deps.sendPush ? 'test-public-key' : null),
+   })
 
    const appOrigin = new URL(env.APP_URL)
    const passkeys = createPasskeyService({
@@ -117,6 +127,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
 
    app.use('/api/auth/passkeys', createPasskeyRoutes(passkeys, sessions, limits.login))
    app.use('/api/auth', createAuthRoutes(auth, sessions, limits))
+   app.use('/api/account/push', sessions.requireSession, createPushRoutes(push))
    app.use('/api/account', sessions.requireSession, createAccountRoutes(account, sessions))
    app.use('/api/users', sessions.requireSession, createUserSearchRoutes(limits.search))
    app.use(
@@ -133,6 +144,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          createPackingService({ shopping }),
          limiter(IMPORT_RATE_LIMIT),
          guest,
+         createSniffService(push),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

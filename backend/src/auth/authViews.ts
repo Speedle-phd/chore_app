@@ -14,4 +14,5 @@ export const userView = (user: UserType) => ({
    birthday: user.birthday ?? null,
    timezone: user.timezone ?? null,
    findableByHandle: Boolean(user.findableByHandle),
+   notifications: { sniff: user.notifications?.sniff ?? true },
 })

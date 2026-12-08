@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-// Service worker (vite-plugin-pwa, injectManifest). Its own file so push notifications can be
-// added later (plan: docs/plans/holidays-packing-pwa.md, phases 5–6).
+// Service worker (vite-plugin-pwa, injectManifest): app shell cache and push notifications
+// (plan: docs/plans/holidays-packing-pwa.md, phases 5–6).
 import { ExpirationPlugin } from 'workbox-expiration'
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
@@ -33,4 +33,45 @@ registerRoute(
 // A new version waits until the user chooses "Reload" in the app (UpdatePrompt).
 self.addEventListener('message', (event) => {
    if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting()
+})
+
+/** What the server sends (backend/src/push/pushSender.ts `PushMessage`). */
+type PushMessage = { title: string; body: string; url: string; tag: string }
+
+/** Only paths of this app; anything else opens the start page. */
+const appPath = (url: unknown) => (typeof url === 'string' && url.startsWith('/') && !/^\/[/\\]/.test(url) ? url : '/')
+
+// Every push shows a notification (browsers require it). The tag makes a newer notification
+// from the same source (e.g. the same person sniffing again) replace the older one.
+self.addEventListener('push', (event) => {
+   let message: PushMessage
+   try {
+      message = event.data?.json() as PushMessage
+   } catch {
+      message = { title: 'Hearth', body: event.data?.text() ?? '', url: '/', tag: 'hearth' }
+   }
+   event.waitUntil(
+      self.registration.showNotification(message.title, {
+         body: message.body,
+         icon: '/pwa-192x192.png',
+         badge: '/pwa-192x192.png',
+         tag: message.tag,
+         data: { url: appPath(message.url) },
+      }),
+   )
+})
+
+// Tapping it opens the page it's about: in an open Hearth window if there is one.
+self.addEventListener('notificationclick', (event) => {
+   event.notification.close()
+   const url = appPath((event.notification.data as { url?: unknown } | null)?.url)
+   event.waitUntil(
+      (async () => {
+         const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+         const open = windows.find((w) => new URL(w.url).origin === self.location.origin)
+         // navigate() only works for windows this worker controls (not one opened before it installed).
+         const moved = open ? await open.navigate(url).then((w) => w?.focus(), () => null) : null
+         if (!moved) await self.clients.openWindow(url)
+      })(),
+   )
 })

@@ -1,3 +1,4 @@
+import { PushSubscription } from '../models/pushSubscriptionModel'
 import { ReminderDigest } from '../models/reminderDigestModel'
 import type { Types } from 'mongoose'
 import { verifyPassword } from '../auth/password'
@@ -145,6 +146,7 @@ export function createAccountService({ households, sessions, avatarDir }: Deps) 
          await WebAuthnChallenge.deleteMany({ userId: user._id })
          await LoginThrottle.deleteMany({ key: user.email })
          await ReminderDigest.deleteMany({ userId: user._id })
+         await PushSubscription.deleteMany({ userId: user._id })
          await sessions.endAllForUser(user._id)
          await deleteAvatar(user.avatarUrl, avatarDir)
          await user.deleteOne()

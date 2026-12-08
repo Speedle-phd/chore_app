@@ -4,7 +4,7 @@
  * the same authorization applies and no personal data travels over the socket.
  * Exception: `chat:typing*` carry who is typing (ephemeral, nothing stored, nothing to refetch).
  */
-export type HouseholdTopic = 'household' | 'members' | 'invitations' | 'calendar' | 'shopping' | 'recipes' | 'packing' | 'rewards' | 'pinboard' | 'chat' | 'guest'
+export type HouseholdTopic = 'household' | 'members' | 'invitations' | 'calendar' | 'shopping' | 'recipes' | 'packing' | 'rewards' | 'pinboard' | 'chat' | 'guest' | 'sniff'
 export type UserTopic = 'households' | 'invitations' | 'profile'
 
 export type ServerToClientEvents = {

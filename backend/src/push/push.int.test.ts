@@ -1,0 +1,238 @@
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createApp } from '../app'
+import { loadEnv } from '../config/env'
+import { Membership } from '../models/membershipModel'
+import { PushSubscription } from '../models/pushSubscriptionModel'
+import { useTestDatabase } from '../test/db'
+import { signedInUser, TEST_PASSWORD } from '../test/users'
+import type { PushMessage, PushResult, PushTarget } from './pushSender'
+
+useTestDatabase()
+
+const env = loadEnv({ NODE_ENV: 'test', MONGODB_URI: 'set-by-useTestDatabase', MAILER_KEY: 'k'.repeat(32), AVATAR_UPLOAD_DIR: 'unused' })
+const deps = { sendMail: async () => undefined, isBreached: async () => false, rateLimits: { login: 1000, email: 1000, token: 1000, search: 1000 } }
+const H = { 'X-Requested-With': 'fetch' }
+
+/** A fake push service: records what was sent; answers per endpoint (default "sent"). */
+const sent: { endpoint: string; message: PushMessage; options: { ttlSeconds: number; topic?: string } }[] = []
+const answers = new Map<string, PushResult>()
+const sendPush = async (target: PushTarget, message: PushMessage, options: { ttlSeconds: number; topic?: string }) => {
+   sent.push({ endpoint: target.endpoint, message, options })
+   return answers.get(target.endpoint) ?? 'sent'
+}
+const app = createApp(env, { ...deps, sendPush })
+
+let device = 0
+const subscription = () => ({
+   endpoint: `https://fcm.googleapis.com/fcm/send/device-${++device}`,
+   keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) },
+})
+const as = (cookie: string, on = app) => ({
+   get: (url: string) => request(on).get(url).set('Cookie', cookie),
+   post: (url: string, body: object = {}) => request(on).post(url).set(H).set('Cookie', cookie).send(body),
+   patch: (url: string, body: object) => request(on).patch(url).set(H).set('Cookie', cookie).send(body),
+   delete: (url: string) => request(on).delete(url).set(H).set('Cookie', cookie),
+})
+
+describe('push devices (Account → Notifications)', () => {
+   it('without VAPID keys push is off and says so', async () => {
+      const plain = createApp(env, deps)
+      const ada = await signedInUser(plain, 'Ada')
+      expect((await as(ada.cookie, plain).get('/api/account/push/key')).body).toEqual({ publicKey: null })
+      const res = await as(ada.cookie, plain).post('/api/account/push/subscriptions', subscription())
+      expect([res.status, res.body.code]).toEqual([503, 'PUSH_NOT_CONFIGURED'])
+   })
+
+   it('needs a session and a real push service address', async () => {
+      expect((await request(app).get('/api/account/push/subscriptions')).status).toBe(401)
+      const ada = await signedInUser(app, 'Ada')
+      for (const endpoint of ['http://fcm.googleapis.com/x', 'https://mailer:8000/send', 'https://127.0.0.1/x', 'https://fcm.googleapis.com.evil.test/x']) {
+         const res = await as(ada.cookie).post('/api/account/push/subscriptions', { ...subscription(), endpoint })
+         expect(res.status, endpoint).toBe(400)
+      }
+      expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
+   })
+
+   it('subscribes, lists, tests and removes only my own devices', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const ben = await signedInUser(app, 'Ben')
+      const phone = subscription()
+      const res = await as(ada.cookie).post('/api/account/push/subscriptions', phone).set('User-Agent', 'Mozilla/5.0 (iPhone) Safari')
+      expect(res.status).toBe(201)
+      expect(res.body).toMatchObject({ userAgent: 'Mozilla/5.0 (iPhone) Safari', lastSuccessAt: null })
+      const bens = (await as(ben.cookie).post('/api/account/push/subscriptions', subscription())).body.id as string
+      // Subscribing the same device again doesn't add a second entry.
+      await as(ada.cookie).post('/api/account/push/subscriptions', phone)
+      expect((await as(ada.cookie).get('/api/account/push/subscriptions')).body).toHaveLength(1)
+
+      sent.length = 0
+      const test = await as(ada.cookie).post('/api/account/push/test')
+      expect(test.body).toEqual({ sent: 1, expired: 0, failed: 0 })
+      expect(sent.map((s) => s.endpoint)).toEqual([phone.endpoint])
+      expect((await as(ada.cookie).get('/api/account/push/subscriptions')).body[0].lastSuccessAt).not.toBeNull()
+
+      expect((await as(ada.cookie).delete(`/api/account/push/subscriptions/${bens}`)).status).toBe(404)
+      expect((await as(ada.cookie).delete('/api/account/push/subscriptions/nope')).status).toBe(404)
+      expect(await PushSubscription.countDocuments({ userId: ben.user._id })).toBe(1)
+      const mine = (await as(ada.cookie).get('/api/account/push/subscriptions')).body[0].id as string
+      expect((await as(ada.cookie).delete(`/api/account/push/subscriptions/${mine}`)).status).toBe(204)
+      expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
+   })
+
+   it('a browser that subscribes under another account moves to it', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const ben = await signedInUser(app, 'Ben')
+      const shared = subscription()
+      await as(ada.cookie).post('/api/account/push/subscriptions', shared)
+      await as(ben.cookie).post('/api/account/push/subscriptions', shared)
+      expect(await PushSubscription.countDocuments({ endpoint: shared.endpoint })).toBe(1)
+      expect((await as(ada.cookie).get('/api/account/push/subscriptions')).body).toEqual([])
+      expect((await as(ben.cookie).get('/api/account/push/subscriptions')).body).toHaveLength(1)
+   })
+
+   it('drops gone subscriptions at once and failing ones after 5 failures in a row', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const gone = subscription()
+      const flaky = subscription()
+      await as(ada.cookie).post('/api/account/push/subscriptions', gone)
+      await as(ada.cookie).post('/api/account/push/subscriptions', flaky)
+      answers.set(gone.endpoint, 'gone')
+      answers.set(flaky.endpoint, 'failed')
+      expect((await as(ada.cookie).post('/api/account/push/test')).body).toEqual({ sent: 0, expired: 1, failed: 1 })
+      expect(await PushSubscription.exists({ endpoint: gone.endpoint })).toBeNull()
+      for (let i = 2; i <= 4; i++) await as(ada.cookie).post('/api/account/push/test')
+      expect((await PushSubscription.findOne({ endpoint: flaky.endpoint }))?.failures).toBe(4)
+      await as(ada.cookie).post('/api/account/push/test')
+      expect(await PushSubscription.exists({ endpoint: flaky.endpoint })).toBeNull()
+   })
+
+   it('deleting the account deletes its devices', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      await as(ada.cookie).post('/api/account/push/subscriptions', subscription())
+      expect((await as(ada.cookie).post('/api/account/delete', { password: TEST_PASSWORD })).status).toBe(204)
+      expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
+   })
+
+   it('the Anschnuffeln switch is on by default and can be turned off', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      expect((await as(ada.cookie).get('/api/auth/me')).body.notifications).toEqual({ sniff: true })
+      const res = await as(ada.cookie).patch('/api/account/notifications', { sniff: false })
+      expect(res.body.notifications).toEqual({ sniff: false })
+      expect((await as(ada.cookie).patch('/api/account/notifications', { sniff: 'no' })).status).toBe(400)
+      expect((await as(ada.cookie).patch('/api/account/notifications', { other: true })).status).toBe(400)
+   })
+})
+
+describe('Anschnuffeln', () => {
+   type Person = { mid: string; cookie: string }
+   let base: string
+   let ada: Person
+   let ben: Person
+   let cleo: Person
+   let dora: Person
+   let kid: string
+
+   beforeAll(async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-08T10:00:00Z') })
+      const owner = await signedInUser(app, 'Ada')
+      const hid: string = (await as(owner.cookie).post('/api/households', { name: 'Home' })).body.id
+      base = `/api/households/${hid}`
+      const join = async (fname: string): Promise<Person> => {
+         const u = await signedInUser(app, fname)
+         const m = await Membership.create({ householdId: hid, userId: u.user._id, role: 'member' })
+         return { mid: m.id as string, cookie: u.cookie }
+      }
+      ada = { mid: (await Membership.findOne({ householdId: hid, userId: owner.user._id }))?.id as string, cookie: owner.cookie }
+      ben = await join('Ben') // a device
+      cleo = await join('Cleo') // no device
+      dora = await join('Dora') // a device, but muted
+      kid = (await Membership.create({ householdId: hid, role: 'member', profile: { fname: 'Kim', lname: 'Kid' } })).id as string
+      for (const p of [ada, ben, dora]) await as(p.cookie).post('/api/account/push/subscriptions', subscription())
+      await as(dora.cookie).patch('/api/account/notifications', { sniff: false })
+   })
+   afterAll(() => vi.useRealTimers())
+
+   it('lists everyone with whether they can be sniffed', async () => {
+      const res = await as(ben.cookie).get(`${base}/sniff`)
+      expect(res.status).toBe(200)
+      expect(res.body.configured).toBe(true)
+      const status = Object.fromEntries(res.body.members.map((m: { memberId: string; status: string }) => [m.memberId, m.status]))
+      expect(status).toEqual({ [ada.mid]: 'ready', [ben.mid]: 'ready', [cleo.mid]: 'no-devices', [dora.mid]: 'muted', [kid]: 'no-account' })
+   })
+
+   it('sends one notification to every device of that person, with a way back to the sender', async () => {
+      sent.length = 0
+      const res = await as(ben.cookie).post(`${base}/sniff`, { memberId: ada.mid })
+      expect([res.status, res.body]).toEqual([200, { sent: 1, expired: 0, failed: 0 }])
+      expect(sent).toHaveLength(1)
+      expect(sent[0]?.message).toEqual({
+         title: 'Ben hat dich angeschnuffelt 🐼',
+         body: 'Tippe, um zurückzuschnuffeln.',
+         url: `/board?tab=sniff&household=${base.split('/').pop()}&from=${ben.mid}`,
+         tag: `sniff-${ben.mid}`,
+      })
+      expect(sent[0]?.options).toEqual({ ttlSeconds: 3600, topic: `sniff-${ben.mid}` })
+   })
+
+   it('once per 30 seconds per sender and recipient', async () => {
+      vi.setSystemTime(new Date('2026-12-08T11:00:00Z'))
+      expect((await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })).status).toBe(200)
+      vi.setSystemTime(new Date('2026-12-08T11:00:20Z'))
+      const again = await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })
+      expect([again.status, again.headers['retry-after'], again.body.message]).toEqual([429, '10', 'You can sniff Ben again in 10 s.'])
+      const listed = (await as(ada.cookie).get(`${base}/sniff`)).body.members.find((m: { memberId: string }) => m.memberId === ben.mid)
+      expect(listed.cooldownSeconds).toBe(10)
+      // Others aren't held up, and Ben can sniff back.
+      expect((await as(ben.cookie).post(`${base}/sniff`, { memberId: ada.mid })).status).toBe(200)
+      vi.setSystemTime(new Date('2026-12-08T11:00:30Z'))
+      expect((await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })).status).toBe(200)
+   })
+
+   it('you can sniff yourself', async () => {
+      vi.setSystemTime(new Date('2026-12-08T12:00:00Z'))
+      expect((await as(ada.cookie).post(`${base}/sniff`, { memberId: ada.mid })).body).toEqual({ sent: 1, expired: 0, failed: 0 })
+   })
+
+   it('refuses people who can’t be sniffed, with the reason', async () => {
+      vi.setSystemTime(new Date('2026-12-08T13:00:00Z'))
+      const refusal = async (memberId: string) => {
+         const res = await as(ada.cookie).post(`${base}/sniff`, { memberId })
+         return [res.status, res.body.message]
+      }
+      expect(await refusal(cleo.mid)).toEqual([409, "Cleo hasn't turned on notifications on any device."])
+      expect(await refusal(dora.mid)).toEqual([409, "Dora's notifications are off."])
+      expect(await refusal(kid)).toEqual([409, "Kim is a profile without an account, so there's no device to sniff."])
+      expect((await refusal('000000000000000000000000'))[0]).toBe(404)
+      expect((await refusal('nope'))[0]).toBe(404)
+   })
+
+   it('names the household when the recipient has several', async () => {
+      vi.setSystemTime(new Date('2026-12-08T14:00:00Z'))
+      const other = await signedInUser(app, 'Olga')
+      const second: string = (await as(other.cookie).post('/api/households', { name: 'WG Sonnenallee' })).body.id
+      const benUserId = (await Membership.findById(ben.mid).lean())?.userId ?? null
+      await Membership.create({ householdId: second, userId: benUserId, role: 'member' })
+      sent.length = 0
+      await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })
+      expect(sent[0]?.message.body).toBe('Home')
+   })
+
+   it('is only for members', async () => {
+      const stranger = await signedInUser(app, 'Stranger')
+      expect((await as(stranger.cookie).get(`${base}/sniff`)).status).toBe(404)
+      expect((await as(stranger.cookie).post(`${base}/sniff`, { memberId: ada.mid })).status).toBe(404)
+   })
+
+   it('owners and admins switch it off for the household', async () => {
+      expect((await as(ben.cookie).patch(`${base}/motivation`, { sniff: false })).status).toBe(403)
+      const res = await as(ada.cookie).patch(`${base}/motivation`, { sniff: false })
+      expect(res.body.motivation.sniff).toBe(false)
+      vi.setSystemTime(new Date('2026-12-08T15:00:00Z'))
+      const off = await as(ben.cookie).post(`${base}/sniff`, { memberId: ada.mid })
+      expect([off.status, off.body.code]).toEqual([403, 'SNIFF_OFF'])
+      expect((await as(ben.cookie).get(`${base}/sniff`)).status).toBe(403)
+      await as(ada.cookie).patch(`${base}/motivation`, { sniff: true })
+      expect((await as(ben.cookie).post(`${base}/sniff`, { memberId: ada.mid })).status).toBe(200)
+   })
+})

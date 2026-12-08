@@ -15,6 +15,8 @@ const householdSchema = new Schema(
                streaks: { type: Boolean, default: true },
                /** Spending chore points on rewards (Chores → Rewards). */
                rewards: { type: Boolean, default: true },
+               /** Board → Anschnuffeln (push a playful notification to a member). */
+               sniff: { type: Boolean, default: true },
             },
             { _id: false },
          ),

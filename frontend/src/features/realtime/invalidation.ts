@@ -22,8 +22,10 @@ export function householdKeys(householdId: string, topics: HouseholdTopic[]): { 
       if (topic === 'chat') keys.push(['household', householdId, 'chat'])
       // Guest page content and its links (Settings).
       if (topic === 'guest') keys.push(['household', householdId, 'guest'])
+      // Who can be sniffed (devices, mute switches).
+      if (topic === 'sniff') keys.push(['household', householdId, 'sniff'])
       // The motivation switches (incl. rewards) live on the household.
-      if (topic === 'household') keys.push(['households'], ['household', householdId, 'stats'], ['household', householdId, 'rewards'])
+      if (topic === 'household') keys.push(['households'], ['household', householdId, 'stats'], ['household', householdId, 'rewards'], ['household', householdId, 'sniff'])
       // Prefix: every loaded range and every open entry of this household's calendar.
       if (topic === 'calendar') {
          keys.push(

@@ -7,6 +7,7 @@ import PasskeysSection from '@/features/account/PasskeysSection'
 import PasswordSection from '@/features/account/PasswordSection'
 import ProfileSection from '@/features/account/ProfileSection'
 import SessionsSection from '@/features/account/SessionsSection'
+import { NotificationsSection } from '@/features/push/NotificationsSection'
 
 const Account = () => (
    <>
@@ -29,6 +30,11 @@ const Account = () => (
             </SettingsSection>
             <SettingsSection title='Signed-in devices' description='Sign out devices you don’t recognise or no longer use.'>
                <SessionsSection />
+            </SettingsSection>
+         </div>
+         <div className='rounded-2xl border bg-card p-6 sm:p-8'>
+            <SettingsSection title='Notifications' description='Push notifications on your phone or computer, for every household you’re in.'>
+               <NotificationsSection />
             </SettingsSection>
          </div>
          <div className='rounded-2xl border border-destructive/30 bg-card p-6 sm:p-8'>

@@ -107,6 +107,31 @@ Note for whoever starts it: the user’s production server runs behind its own n
 
 **Verify:** integration tests (subscribe, unsubscribe, settings, auth); test push in Chrome/Firefox; removal of dead subscriptions.
 
+### Phase 5 as agreed with the user (2026-12-08): foundations + "Anschnuffeln"
+
+The user asked for a way to test push: Board → **Anschnuffeln**. Settled in a grilling round (user decisions):
+- **Scope:** phase 5 *without* the per-kind switches and the e-mail digest switch (they come with phase 6): VAPID keys (optional; without them "Push isn't set up on this server"), device subscriptions per account, dead ones removed, Account → **Notifications** ("Enable on this device", device list with remove, "Send test notification", one switch **Anschnuffeln**, on by default).
+- **Board → Anschnuffeln** (permanent, playful): pick a member, press "Anschnuffeln", every device they turned on gets "Ada hat dich angeschnuffelt 🐼". Name and notification text German, the rest English.
+  - The tab offers "Turn on notifications on this device" when needed; permission is asked only on that click; iOS hint (Add to Home Screen, iOS 16.4+).
+  - All members listed; disabled with the reason: "No account" (profile), "Hasn't turned on notifications", "Notifications off" (muted). You can pick yourself.
+  - At most once per 30 s per sender → recipient (countdown on the button, enforced on the server).
+  - Honest result: "Sent to 2 devices" / not turned on / subscription expired.
+  - Tapping the notification opens Board → Anschnuffeln **with the sender picked** (sniff back); the household is named and switched to when the recipient has several. Nothing stored.
+  - Expires after 1 hour; a newer sniff from the same person replaces the older one (Web Push `Topic`).
+- **Household switch** Settings → Motivation → Anschnuffeln (owners/admins, on by default).
+- **Production:** optional `VAPID_*` in compose + `.env.production.example` + DEPLOY.md; the user generates the keys on the server. Dev keys in the local `.env`.
+
+App choices: `web-push` 3.6.7 (4.0 is ESM-only without types; the backend is CommonJS), device name from the user agent, no in-app toast (always the system notification), cooldown kept in memory (single backend), tab `/board?tab=sniff`.
+
+**As built (2026-12-08; app choices):**
+- Endpoints are only accepted on the browsers' push services (FCM, Mozilla, WNS, Apple; https, no port/credentials), because the server POSTs to them (no SSRF via a crafted subscription).
+- A browser subscribing under another account moves to it (one endpoint, one owner). Signing out removes this browser's device (server + browser unsubscribe, best effort). Deleting the account deletes its devices.
+- A device is dropped when the push service says it's gone (404/410) or after 5 failed sends in a row.
+- The notification's tag is the Topic (`sniff-<memberId>`), so a newer sniff from the same person also replaces the shown one. Tapping focuses an open Hearth window and navigates it (or opens one).
+- No per-kind switches yet besides Anschnuffeln; the e-mail digest switch also waits for phase 6.
+
+**Verified (2026-12-08):** backend 764 tests (new: `push.int.test.ts` 15 incl. not configured → 503, SSRF endpoints refused, own devices only, moving device, gone/failing removal, account deletion, mute; Anschnuffeln statuses, message/URL/TTL/Topic, cooldown 429 + Retry-After, self, refusals with reasons, household name with several households, strangers 404, household switch 403 for members/`SNIFF_OFF`); domain tests (`sniff.test.ts`, `env.test.ts`); frontend 252 unit tests. Browser (production web image, headless Edge, two users, **real Web Push via WNS**), 23/23: tab next to Pinboard | Chat, Ben not pickable until he turns on notifications, his device subscribes, Ada sees "Ready" live, sniff → toast "Ben was sniffed 🐼 / Sent to 1 device", countdown 30 s, the notification arrives on Ben's device ("Ada hat dich angeschnuffelt 🐼", "Tippe, um zurückzuschnuffeln."), its URL opens the tab with Ada picked, second sniff → 429, Account lists "This device", test notification arrives, mute → "Notifications off" live for Ada, household switch off → tab disappears live, axe clean (Account, Anschnuffeln), phone 390 without horizontal scroll, sign-out removes the device; no console errors. Not tested: Firefox/Safari/iOS push, tapping a real OS notification (the click handler navigates to the same URL the test opened).
+
 ## Phase 6 — Push notifications: what gets sent (M)
 
 - **Chores due / overdue** and **reminders**: in the worker's daily run at 08:00 local, next to the e-mail digest (own per-person-per-day claim, so it's sent once even with two workers): e.g. "3 chores today, 1 overdue" / "Tomorrow: Anna's birthday". Respects `emailDigest` for the e-mail.
