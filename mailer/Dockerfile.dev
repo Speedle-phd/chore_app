@@ -1,5 +1,5 @@
 # Development: Flask's reloading dev server + test tools. Production uses ./Dockerfile.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
