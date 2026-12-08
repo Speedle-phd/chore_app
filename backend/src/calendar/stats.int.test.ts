@@ -5,6 +5,8 @@ import { loadEnv } from '../config/env'
 import { Membership } from '../models/membershipModel'
 import { useTestDatabase } from '../test/db'
 import { signedInUser } from '../test/users'
+import { createCalendarService } from './calendarService'
+import { createStatsService } from './statsService'
 
 useTestDatabase()
 
@@ -30,6 +32,8 @@ const as = (cookie: string) => ({
    get: (url: string, query: Record<string, string> = {}) => request(app).get(url).query(query).set('Cookie', cookie),
    post: (url: string, body: object) => request(app).post(url).set(H).set('Cookie', cookie).send(body),
    patch: (url: string, body: object) => request(app).patch(url).set(H).set('Cookie', cookie).send(body),
+   put: (url: string, body: object) => request(app).put(url).set(H).set('Cookie', cookie).send(body),
+   delete: (url: string) => request(app).delete(url).set(H).set('Cookie', cookie),
 })
 const status = (items: string, id: string, key: string) => `${items}/${id}/occurrences/${encodeURIComponent(key)}/status`
 const at = (iso: string) => vi.setSystemTime(new Date(iso))
@@ -172,5 +176,57 @@ describe('statistics', () => {
    it('is a 404 for strangers', async () => {
       const stranger = await signedInUser(app, 'Stranger')
       expect((await as(stranger.cookie).get(`${base}/stats`, week)).status).toBe(404)
+   })
+})
+
+describe('statistics stay current after every kind of change (history is cached per chore)', () => {
+   it('matches a freshly computed answer after each write', async () => {
+      at('2026-03-19T09:00:00Z')
+      const owner = await signedInUser(app, 'Cleo')
+      const hid: string = (await as(owner.cookie).post('/api/households', { name: 'Cached' })).body.id
+      const base = `/api/households/${hid}`
+      const items = `${base}/calendar-items`
+      const me = (await Membership.findOne({ householdId: hid, userId: owner.user._id }))!
+      const mid = me.id as string
+      const cleo = as(owner.cookie)
+      const dishesInput = { kind: 'chore', allDay: false, timezone: TZ, title: 'Dishes', start: '2026-03-20T19:00', end: '2026-03-20T19:30', rrule: 'FREQ=DAILY', memberIds: [mid], chore: { effort: 2 } }
+      const dishes: string = (await cleo.post(items, dishesInput)).body.id
+      const bins: string = (await cleo.post(items, { kind: 'chore', allDay: true, timezone: TZ, title: 'Bins', start: '2026-03-21', end: '2026-03-22', rrule: 'FREQ=WEEKLY', memberIds: [mid], chore: { effort: 3 } })).body.id
+      const week = { from: '2026-03-20', to: '2026-03-27', tz: TZ }
+      // The clock is frozen in these tests; real writes are at least a millisecond apart (see the cache's fingerprint).
+      let tick = 0
+      const later = () => at(new Date(NOW.getTime() + ++tick * 1000).toISOString())
+
+      /** The app's (cached) statistics, member overview and reward balance against a service with no cache. */
+      const same = async (step: string) => {
+         later()
+         const fresh = createStatsService(createCalendarService())
+         const now = new Date()
+         const stats = (await cleo.get(`${base}/stats`, week)).body
+         expect(stats, step).toEqual(JSON.parse(JSON.stringify(await fresh.stats(me, week, now))))
+         const member = (await cleo.get(`${base}/stats/members/${mid}`, week)).body
+         expect(member, step).toEqual(JSON.parse(JSON.stringify(await fresh.member(me, mid, week, now))))
+         const earned = (await cleo.get(`${base}/rewards`)).body.balances[mid].earned
+         expect(earned, step).toBe((await fresh.earned(me, [mid], now)).get(mid))
+         return { points: stats.totals.points as number, earned: earned as number, badges: stats.members[0].badges.length as number }
+      }
+
+      expect(await same('nothing done yet')).toMatchObject({ points: 0, earned: 0 })
+      await cleo.post(status(items, dishes, '2026-03-20T19:00'), { status: 'done' })
+      await cleo.post(status(items, bins, '2026-03-21'), { status: 'done' })
+      expect(await same('two done')).toMatchObject({ points: 5, earned: 5, badges: 1 })
+      await cleo.post(status(items, dishes, '2026-03-20T19:00'), { status: 'open' })
+      expect(await same('one undone')).toMatchObject({ points: 3, earned: 3 })
+      await cleo.post(status(items, dishes, '2026-03-22T19:00'), { status: 'done' })
+      await cleo.put(`${items}/${dishes}`, { ...dishesInput, chore: { effort: 5 } })
+      expect(await same('effort changed')).toMatchObject({ points: 8, earned: 8 })
+      // Completed occurrences can't be moved: move an open one, then mark it done at its new time.
+      const moved = await cleo.patch(`${items}/${dishes}/occurrences/${encodeURIComponent('2026-03-24T19:00')}`, { start: '2026-03-25T08:00:00+01:00' })
+      expect(moved.status).toBe(204)
+      expect(await same('occurrence moved')).toMatchObject({ points: 8, earned: 8 })
+      await cleo.post(status(items, dishes, '2026-03-24T19:00'), { status: 'done' })
+      expect(await same('moved one done')).toMatchObject({ points: 13, earned: 13 })
+      expect((await cleo.delete(`${items}/${bins}`)).status).toBe(204)
+      expect(await same('chore deleted')).toMatchObject({ points: 10, earned: 10 })
    })
 })

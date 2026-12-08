@@ -207,7 +207,8 @@ export function createCalendarService() {
       if (result.modifiedCount) realtime.householdChanged(me.householdId, 'packing')
    }
 
-   async function list(me: MembershipType, query: CalendarQuery, now: Date): Promise<CalendarInstance[]> {
+   /** `itemIds` (internal, not part of the HTTP query): only these items, e.g. for statistics' history. */
+   async function list(me: MembershipType, query: CalendarQuery & { itemIds?: string[] }, now: Date): Promise<CalendarInstance[]> {
       const from = new Date(query.from)
       const to = new Date(query.to)
       const tz = query.tz
@@ -218,7 +219,11 @@ export function createCalendarService() {
          rangeStart: { $lt: new Date(to.getTime() + DAY_MS) },
          $or: [{ rangeEnd: null }, { rangeEnd: { $gt: new Date(from.getTime() - DAY_MS) } }],
       }
-      const items = await CalendarItem.find({ ...inWindow, ...(query.kinds?.length ? { kind: { $in: query.kinds } } : {}) })
+      const items = await CalendarItem.find({
+         ...inWindow,
+         ...(query.kinds?.length ? { kind: { $in: query.kinds } } : {}),
+         ...(query.itemIds ? { _id: { $in: query.itemIds } } : {}),
+      })
          .sort({ rangeStart: 1, _id: 1 })
          .lean()
       // Vacations decide chore conflicts even when they aren't listed themselves.

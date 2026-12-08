@@ -5,6 +5,11 @@ import type { ServerToClientEvents } from './contracts'
 import { householdKeys, userKeys } from './invalidation'
 import { socket } from './socket'
 
+/** Statistics and balances refetch once calendar notices pause this long… */
+const SETTLE_MS = 2_000
+/** …or at the latest this long after the first one of a burst. */
+const MAX_WAIT_MS = 10_000
+
 /**
  * Keeps the live connection open while signed in and turns server notices into
  * cache invalidations; the affected screens refetch through the normal API.
@@ -18,14 +23,36 @@ export function RealtimeConnection() {
       const held: (readonly unknown[])[] = []
       const flush = () => {
          if (queryClient.isMutating() > 0 || !held.length) return
-         for (const queryKey of held.splice(0)) void queryClient.invalidateQueries({ queryKey })
+         // Once per key: each invalidation cancels and restarts a fetch already under way.
+         const keys = new Map(held.splice(0).map((key) => [JSON.stringify(key), key]))
+         for (const queryKey of keys.values()) void queryClient.invalidateQueries({ queryKey })
       }
       const unsubscribe = queryClient.getMutationCache().subscribe(flush)
       const invalidate = (keys: readonly (readonly unknown[])[]) => {
          held.push(...keys)
          flush()
       }
-      const onHousehold: ServerToClientEvents['household:changed'] = (e) => invalidate(householdKeys(e.householdId, e.topics))
+      const waiting: (readonly unknown[])[] = []
+      let settleTimer: ReturnType<typeof setTimeout> | undefined
+      let maxTimer: ReturnType<typeof setTimeout> | undefined
+      const release = () => {
+         clearTimeout(settleTimer)
+         clearTimeout(maxTimer)
+         maxTimer = undefined
+         invalidate(waiting.splice(0))
+      }
+      const invalidateLater = (keys: readonly (readonly unknown[])[]) => {
+         if (!keys.length) return
+         waiting.push(...keys)
+         clearTimeout(settleTimer)
+         settleTimer = setTimeout(release, SETTLE_MS)
+         maxTimer ??= setTimeout(release, MAX_WAIT_MS)
+      }
+      const onHousehold: ServerToClientEvents['household:changed'] = (e) => {
+         const { now, later } = householdKeys(e.householdId, e.topics)
+         invalidate(now)
+         invalidateLater(later)
+      }
       const onUser: ServerToClientEvents['user:changed'] = (e) => invalidate(userKeys(e.topics))
       let connectedBefore = false
       const onConnect = () => {
@@ -50,6 +77,8 @@ export function RealtimeConnection() {
       socket.on('connect_error', onConnectError)
       socket.connect()
       return () => {
+         clearTimeout(settleTimer)
+         clearTimeout(maxTimer)
          unsubscribe()
          socket.off('household:changed', onHousehold)
          socket.off('user:changed', onUser)

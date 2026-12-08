@@ -77,7 +77,10 @@ export function createApp(env: Env, deps: AppDeps = {}) {
    app.use(helmet())
    app.use(cors(corsOptions(env)))
    app.use(express.json({ limit: '100kb' }))
-   if (env.NODE_ENV !== 'test') app.use(pinoHttp())
+   // Session cookies must never reach the logs (request cookie, Set-Cookie on login/refresh).
+   if (env.NODE_ENV !== 'test') {
+      app.use(pinoHttp({ redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]'] }))
+   }
 
    // 200 only when the database answers, so Compose health checks are meaningful.
    app.get('/api/health', (_req, res) => {

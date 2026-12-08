@@ -60,7 +60,10 @@ cleanup() {
          *) docker image rm "$ref" >/dev/null || true ;;
       esac
    done
-   docker image prune -f >/dev/null
+   # Only this app's dangling layers (CI sets the source label), never other apps' images on the host.
+   # A failed cleanup must not fail a deploy that already succeeded.
+   docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/Speedle-phd/chore_app" >/dev/null ||
+      log "image cleanup failed (the deploy itself succeeded)"
 }
 
 rollback() {

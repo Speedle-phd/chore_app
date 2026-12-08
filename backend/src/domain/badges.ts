@@ -57,7 +57,16 @@ export type BadgeProgress = { id: BadgeId; value: number; goal: number }
  * over all time; streak badges count the *current* streak, since a broken one restarts.
  */
 export function badgeProgress(rows: StatsRow[], memberId: string, tz: string, currentStreak: number): BadgeProgress[] {
+   return memberBadges(rows, memberId, tz, currentStreak).progress
+}
+
+/** Earned badges and progress together, from one walk over the history. */
+export function memberBadges(rows: StatsRow[], memberId: string, tz: string, currentStreak: number) {
    const { earned, count } = walk(rows, memberId, tz)
+   return { earned, progress: progressOf(earned, count, currentStreak) }
+}
+
+function progressOf(earned: EarnedBadge[], count: Record<Measure, number>, currentStreak: number): BadgeProgress[] {
    return BADGES.map((b) => {
       const value = earned.some((e) => e.id === b.id) ? b.goal : b.measure === 'streak' ? currentStreak : count[b.measure]
       return { id: b.id, value: Math.min(value, b.goal), goal: b.goal }

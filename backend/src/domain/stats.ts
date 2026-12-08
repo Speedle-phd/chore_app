@@ -122,8 +122,14 @@ export function activitySeries(rows: StatsRow[], from: string, to: string, tz: s
       const key = keyOf(d)
       series.set(key, { date: key, points: 0, done: 0 })
    }
+   // Cheap prefilter before the zone conversion: rows span all history. A week bucket can reach up
+   // to 6 days outside the period; 8 days of margin also covers any zone offset.
+   const margin = 8 * 24 * 3_600_000
+   const lo = Temporal.PlainDate.from(from).toZonedDateTime({ timeZone: 'UTC' }).epochMilliseconds - margin
+   const hi = Temporal.PlainDate.from(to).toZonedDateTime({ timeZone: 'UTC' }).epochMilliseconds + margin
    for (const row of rows) {
       for (const c of creditedCompletions(row)) {
+         if (c.at < lo || c.at >= hi) continue
          const day = Temporal.Instant.fromEpochMilliseconds(c.at).toZonedDateTimeISO(tz).toPlainDate()
          const point = series.get(keyOf(day))
          if (!point) continue

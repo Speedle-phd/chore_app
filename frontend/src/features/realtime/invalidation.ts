@@ -1,9 +1,14 @@
 import type { QueryKey } from '@tanstack/react-query'
 import type { HouseholdTopic, UserTopic } from './contracts'
 
-/** Which cached queries a household notice makes stale. Pure, so it's easy to reason about. */
-export function householdKeys(householdId: string, topics: HouseholdTopic[]): QueryKey[] {
+/**
+ * Which cached queries a household notice makes stale. `later` holds statistics and reward
+ * balances after calendar changes: the server derives them from the whole chore history, so a
+ * burst of ticks (someone working through a list) is refetched once, after it settles. Pure.
+ */
+export function householdKeys(householdId: string, topics: HouseholdTopic[]): { now: QueryKey[]; later: QueryKey[] } {
    const keys: QueryKey[] = []
+   const later: QueryKey[] = []
    for (const topic of topics) {
       if (topic === 'members') keys.push(['household', householdId, 'members'], ['households']) // counts in the switcher
       if (topic === 'invitations') keys.push(['household', householdId, 'invitations'])
@@ -28,13 +33,12 @@ export function householdKeys(householdId: string, topics: HouseholdTopic[]): Qu
             ['household', householdId, 'chores'],
             // What reminders will send depends on the entries.
             ['household', householdId, 'reminders'],
-            ['household', householdId, 'stats'],
-            // Reward balances come from points earned with chores.
-            ['household', householdId, 'rewards'],
          )
+         // Reward balances come from points earned with chores.
+         later.push(['household', householdId, 'stats'], ['household', householdId, 'rewards'])
       }
    }
-   return keys
+   return { now: keys, later }
 }
 
 /** Which cached queries a personal notice makes stale. */

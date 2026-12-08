@@ -1,0 +1,46 @@
+# Weekly version updates as pull requests. Every merged PR deploys to production (push to main),
+# so updates are grouped to keep the number of deploys low, and nothing merges automatically.
+# cooldown: releases younger than 7 days are skipped (time for bad releases to be pulled).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/backend', '/frontend']
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'deps' }
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch: { update-types: [minor, patch] }
+    # Pinned on purpose (docs/HANDOFF.md, Decisions): update by hand after reading the changelog.
+    ignore:
+      - dependency-name: rrule-temporal
+      - dependency-name: ical-generator
+      - dependency-name: node-ical
+      - dependency-name: uqr
+
+  - package-ecosystem: pip
+    directory: '/mailer'
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'deps(mailer)' }
+    groups:
+      pip-minor-patch: { update-types: [minor, patch] }
+
+  # Base images in the Dockerfiles (node, caddy, python). Majors stay manual: CI and the images
+  # must move to a new Node/Python version together (ci.yml node-version / python-version).
+  - package-ecosystem: docker
+    directories: ['/backend', '/frontend', '/mailer']
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'deps(docker)' }
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'deps(actions)' }
+    groups:
+      actions: { patterns: ['*'] }

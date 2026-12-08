@@ -69,7 +69,7 @@ export function RemindersSection({ householdId }: { householdId: string }) {
          <div className='space-y-2'>
             <h3 className='text-sm font-medium'>Coming up in the next 30 days</h3>
             <p className='text-xs text-muted-foreground'>
-               What your reminders will send. E-mail delivery starts with a later update; until then this is a preview.
+               What your reminders will send: one e-mail around 8 in the morning (your time) on each day something is due.
             </p>
             {upcoming.isPending ? (
                <div className='h-12 animate-pulse rounded-xl bg-muted' />

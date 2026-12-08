@@ -51,6 +51,9 @@ export function ThemeProvider({
       const root = window.document.documentElement
       root.classList.remove(...THEMES.map((t) => t.id))
       root.classList.add(applied)
+      // The browser bar / installed app's title bar takes the theme's page colour.
+      const background = getComputedStyle(root).getPropertyValue('--background').trim()
+      if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background)
    }, [applied])
 
    const value = {

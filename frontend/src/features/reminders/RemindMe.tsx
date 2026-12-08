@@ -62,7 +62,7 @@ export function RemindMe({ householdId, target, about, size = 'default' }: Remin
                   </label>
                ))}
             </fieldset>
-            <p className='text-xs text-muted-foreground'>By e-mail to your account address (sending starts with a later update).</p>
+            <p className='text-xs text-muted-foreground'>By e-mail to your account address, in one message around 8 in the morning.</p>
             <div className='flex flex-wrap justify-end gap-2 border-t pt-3'>
                {existing && (
                   <Button

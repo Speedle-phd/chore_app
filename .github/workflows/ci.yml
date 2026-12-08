@@ -5,6 +5,9 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs-only pushes don't rebuild or redeploy. Not on pull_request: a required check that
+    # never runs would block the PR.
+    paths-ignore: ['**.md', '.github/dependabot.yml']
   pull_request:
   workflow_dispatch:
 

@@ -32,5 +32,8 @@ header {
 # Fingerprinted build assets can be cached forever; the page itself never.
 @assets path /assets/*
 header @assets Cache-Control "public, max-age=31536000, immutable"
-@page path / /index.html
-header @page Cache-Control "no-cache"
+# Everything else the app serves (every SPA page such as /calendar, sw.js, the manifest, icons)
+# is revalidated on each load, so a deploy is picked up and the service worker sees new versions.
+# Backend paths keep the backend's own headers (e.g. no-store on guest pages, the iCal feed's max-age).
+@revalidate not path /assets/* /api/* /uploads/* /socket.io/*
+header @revalidate Cache-Control "no-cache"

@@ -59,7 +59,19 @@ Status: **phases 1–2 done 2026-11-16** (uncommitted; follow-up requests on pha
 
 **Verify:** tests; browser check of creating from a vacation, per-person items, ticking live in two browsers, shopping hand-over.
 
-## Phase 3 — Installable app (S) ← next (postponed by the user 2026-11-16)
+## Phase 3 — Installable app (S) ✅ built 2026-12-06 (user picked it that day)
+
+**As built** (app choices unless noted):
+- `vite-plugin-pwa` 2.0.0 + Workbox 7.4.1, pinned exactly; `injectManifest` with `src/sw.ts` (own `tsconfig.sw.json`, WebWorker types; excluded from `tsconfig.app.json`). Off in `vite dev` (the register hook is a no-op stub there).
+- Precache: `**/*.{js,css,html,svg,png,woff2}` (16 files, ~2.1 MB). `maximumFileSizeToCacheInBytes` 4 MiB: the plugin **fails the build** when a file is over it, so the shell can't be cached without its script. Route splitting (performance work) would shrink it.
+- Navigation fallback to `/index.html` except `/api/`, `/uploads/`, `/socket.io/`; `/uploads/` images cache-first (`uploads`, 200 entries, 30 days; safe because every upload gets a new random file name). No API response is ever cached.
+- Manifest: name/short name "Hearth", **start URL `/`** (not `/calendar` as planned: the home page is the household overview now), `display: standalone`, theme/background `#171F1C` (the default dark theme). The page keeps `<meta name="theme-color">` in step with the chosen theme (`theme-provider.tsx`, reads `--background`).
+- Icons from `favicon.svg`, committed in `public/`: `pwa-192x192.png`, `pwa-512x512.png` (rounded tile), `maskable-512x512.png` (full bleed, art at 80 %), `apple-touch-icon-180x180.png` (opaque). Rendered once with the backend's sharp; regenerate the same way if the favicon changes.
+- Update flow: `components/UpdatePrompt.tsx` registers the worker (`registerType: 'prompt'`), checks for a new version hourly while open, and shows a lasting toast "A new version of Hearth is ready." with **Reload**; nothing switches on its own.
+- Caddy (`site.caddy`): `Cache-Control: no-cache` for everything except `/assets/*` (immutable) and backend paths (which keep their own headers). nginx unchanged.
+- Offline (until phase 4): pages open from the cache and show the app's existing "Can't reach the server. Check your connection." with "Try again".
+
+**Verified 2026-12-06** against the production web image (Caddy, real CSP) on the dev network, Edge via playwright-core, 25/25: worker controls the page; shell, icons and manifest precached (nothing in the worker's list missing); Chromium installability check clean (persistent profile; incognito is never installable); deep link `/calendar` works; no `/api` in any cache; offline deep link serves the shell and `/api` fails as a network error; theme-color #F7F2EA (Linen) / #171F1C (Dark); after changing `sw.js` on the server the toast appears, the new version waits, Reload activates it and reloads; phone 390 no horizontal scroll; no CSP violations or console errors. Headers: SPA pages, `sw.js`, manifest, icons `no-cache`; `/assets/*` immutable; `/api` untouched. Test user deleted (204). **Not tested:** real install on Android/desktop Chrome and iOS "Add to Home Screen" (needs HTTPS on a device: try on production after the deploy).
 
 Precache note: Workbox skips files over 2 MiB (`maximumFileSizeToCacheInBytes`) with only a build warning; the main JS chunk was 1.79 MB on 2026-11-16. Raise the limit (or split routes) so the app shell is never cached without its main script.
 
