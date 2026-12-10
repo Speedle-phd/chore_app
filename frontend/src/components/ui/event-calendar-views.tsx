@@ -3,6 +3,7 @@ import FullCalendar, {
    type CalendarOptions,
    type DayCellInfo,
    type DayHeaderInfo,
+   type ViewApi,
 } from '@fullcalendar/react'
 import '@fullcalendar/react/skeleton.css'
 import { cn } from '@/lib/utils'
@@ -48,6 +49,30 @@ const getShortDayCellBottomClass = (info: DayCellInfo) =>
 
 const mutedHoverButtonClass =
    'hover:bg-foreground/5 focus-visible:outline-3 outline-ring/50'
+
+const DAY_MS = 86_400_000
+const isMultiDay = (view: ViewApi) => view.activeEnd.getTime() - view.activeStart.getTime() > DAY_MS
+
+/**
+ * Narrow week columns (phones): below 60 px FullCalendar's header is only "M", so the weekday
+ * letter and the date are drawn stacked from the cell's date instead.
+ */
+const isStackedDayHeader = (info: DayHeaderInfo) =>
+   info.isNarrow && !info.inPopover && info.view.type.startsWith('timeGrid') && isMultiDay(info.view)
+const narrowWeekday = new Intl.DateTimeFormat('en', { weekday: 'narrow' })
+const shortMonth = new Intl.DateTimeFormat('en', { month: 'short' })
+
+/** "Dec", or "Nov – Dec" for a week that spans two months. */
+function weekMonths(weekStart: Date) {
+   const end = new Date(weekStart)
+   end.setDate(end.getDate() + 6)
+   const [first, last] = [shortMonth.format(weekStart), shortMonth.format(end)]
+   return first === last ? first : `${first} – ${last}`
+}
+
+/** Today's column in multi-day views: a light tint all the way down, so it's found at a glance. */
+const todayLaneClass = (info: { isToday: boolean; view: ViewApi }) =>
+   cn(info.isToday && isMultiDay(info.view) && 'bg-primary/6')
 
 const dayRowCommonClasses: CalendarOptions = {
    /* Day Row > List-Item Event
@@ -276,7 +301,9 @@ export function EventCalendarViews({
             cn('justify-center', info.inPopover && 'border-b bg-foreground/5')
          }
          dayHeaderInnerClass={(info) =>
-            cn(
+            isStackedDayHeader(info)
+               ? cn('my-1 flex flex-col items-center gap-0.5 rounded-sm px-1 py-0.5', info.hasNavLink && mutedHoverButtonClass)
+               : cn(
                'flex flex-row items-center',
                !info.dayNumberText && !info.inPopover
                   ? [
@@ -301,7 +328,21 @@ export function EventCalendarViews({
             )
          }
          dayHeaderContent={(info) =>
-            !info.dayNumberText && !info.inPopover ? (
+            isStackedDayHeader(info) ? (
+               <>
+                  <span className={cn(xxsTextClass, info.isToday ? 'font-semibold' : 'text-muted-foreground')}>
+                     {narrowWeekday.format(info.date)}
+                  </span>
+                  <span
+                     className={cn(
+                        'flex size-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums',
+                        info.isToday && 'bg-primary text-primary-foreground',
+                     )}
+                  >
+                     {info.date.getDate()}
+                  </span>
+               </>
+            ) : !info.dayNumberText && !info.inPopover ? (
                <>{info.text}</>
             ) : (
                <>
@@ -388,6 +429,7 @@ export function EventCalendarViews({
                'border',
                info.isMajor && 'border-foreground/20',
                info.isDisabled && 'bg-foreground/3',
+               todayLaneClass(info),
             )
          }
          dayLaneInnerClass={(info) =>
@@ -513,18 +555,28 @@ export function EventCalendarViews({
                      !info.options.allDaySlot &&
                         'border-foreground/20 not-print:shadow-sm',
                   ),
-               dayCellClass: getMutedDayCellBorderColorClass,
+               dayCellClass: (info) => cn(getMutedDayCellBorderColorClass(info), todayLaneClass(info)),
                dayCellBottomClass: tallDayCellBottomClass,
 
-               /* TimeGrid > Week Number Header
+               /* TimeGrid > Week Number Header ("Dec" over "W50": which week, even with the toolbar scrolled away)
           ------------------------------------------------------------------------------------- */
 
                weekNumberHeaderClass: 'items-center justify-end',
                weekNumberHeaderInnerClass: (info) =>
                   cn(
-                     'm-1.5 h-6 px-1.5 text-muted-foreground rounded-sm flex flex-row items-center',
-                     info.hasNavLink && 'hover:bg-foreground/5',
-                     info.isNarrow ? 'text-xs' : 'text-sm',
+                     'm-1.5 px-1.5 py-0.5 text-muted-foreground rounded-sm flex flex-col items-end leading-tight',
+                     info.hasNavLink && mutedHoverButtonClass,
+                     info.isNarrow ? xxsTextClass : 'text-xs',
+                  ),
+               // FullCalendar labels the cell "Week 50" for screen readers and hides this visual part.
+               weekNumberHeaderContent: (info) =>
+                  info.date && info.num !== undefined ? (
+                     <>
+                        <span className='font-semibold whitespace-nowrap text-foreground'>{weekMonths(info.date)}</span>
+                        <span>W{info.num}</span>
+                     </>
+                  ) : (
+                     info.text
                   ),
 
                /* TimeGrid > All-Day Header

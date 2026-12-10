@@ -272,6 +272,11 @@ const Calendar = () => {
                nowIndicator
                navLinks
                dayMaxEvents={4}
+               // Week view: the corner shows month + ISO week ("Dec" over "W50"), the title the exact days.
+               weekNumberCalculation='ISO'
+               views={{
+                  timeGridWeek: { weekNumbers: true, titleFormat: { day: 'numeric', month: 'short', year: 'numeric' } },
+               }}
                editable
                eventResizableFromStart
                selectable

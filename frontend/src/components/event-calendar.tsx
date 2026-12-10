@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import {
    type CalendarOptions,
    useCalendarController,
@@ -10,6 +11,7 @@ import timeGridPlugin from '@fullcalendar/react/timegrid'
 import { EventCalendarToolbar } from '@/components/event-calendar-toolbar'
 import { EventCalendarViews } from '@/components/ui/event-calendar-views'
 import { EventCalendarCloseIcon } from '@/components/event-calendar-icons'
+import { useSwipe, type Swipe } from '@/hooks/useSwipe'
 import { cn } from '@/lib/utils'
 
 const plugins = [
@@ -55,6 +57,30 @@ export function EventCalendar({
    ...restOptions
 }: EventCalendarProps) {
    const controller = useCalendarController()
+   const viewsRef = useRef<HTMLDivElement>(null)
+   const rtl = direction === 'rtl'
+
+   // Phones: swipe sideways to page, like the arrow buttons; the new page slides in from that side.
+   useSwipe(
+      viewsRef,
+      (swipe: Swipe) => {
+         const buttons = controller.getButtonState()
+         if (buttons[swipe].isDisabled) return
+         if (swipe === 'next') controller.next()
+         else controller.prev()
+         const el = viewsRef.current
+         if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+         const offset = (swipe === 'next') !== rtl ? 32 : -32
+         el.animate(
+            [
+               { transform: `translateX(${offset}px)`, opacity: 0.4 },
+               { transform: 'none', opacity: 1 },
+            ],
+            { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+         )
+      },
+      rtl,
+   )
 
    const isHeightAuto = height === 'auto' || contentHeight === 'auto'
    const hasBorderX = !(restOptions.borderlessX ?? restOptions.borderless)
@@ -84,7 +110,8 @@ export function EventCalendar({
             availableViews={availableViews}
             addButton={addButton}
          />
-         <div className='grow min-h-0'>
+         {/* clip: the slide-in never causes sideways scrolling (unlike hidden, keeps sticky headers working) */}
+         <div ref={viewsRef} className='grow min-h-0 overflow-x-clip'>
             <EventCalendarViews
                controller={controller}
                height={
