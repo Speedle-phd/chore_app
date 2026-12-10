@@ -17,8 +17,8 @@ export default defineConfig({
          injectRegister: false, // registered by UpdatePrompt
          injectManifest: {
             globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-            // The main bundle is ~1.9 MB; the build fails if anything exceeds this, so the app
-            // shell is never cached without its script. Route splitting would lower it.
+            // The build fails if a file exceeds this, so the app shell is never cached without its
+            // script. Pages are split into chunks (main.tsx); the largest file is ~0.8 MB.
             maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
          },
          manifest: {

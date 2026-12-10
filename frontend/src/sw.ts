@@ -54,7 +54,8 @@ self.addEventListener('push', (event) => {
       self.registration.showNotification(message.title, {
          body: message.body,
          icon: '/pwa-192x192.png',
-         badge: '/pwa-192x192.png',
+         // Android's status bar icon: only the alpha channel counts, so an opaque icon is a white square.
+         badge: '/badge-96x96.png',
          tag: message.tag,
          data: { url: appPath(message.url) },
       }),
