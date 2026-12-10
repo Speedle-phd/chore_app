@@ -51,7 +51,8 @@ const mutedHoverButtonClass =
    'hover:bg-foreground/5 focus-visible:outline-3 outline-ring/50'
 
 const DAY_MS = 86_400_000
-const isMultiDay = (view: ViewApi) => view.activeEnd.getTime() - view.activeStart.getTime() > DAY_MS
+// 1.5 days: the day the clocks go back has 25 hours and is still one day.
+const isMultiDay = (view: ViewApi) => view.activeEnd.getTime() - view.activeStart.getTime() > 1.5 * DAY_MS
 
 /**
  * Narrow week columns (phones): below 60 px FullCalendar's header is only "M", so the weekday

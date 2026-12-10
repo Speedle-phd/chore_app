@@ -5,6 +5,7 @@ import { ExpirationPlugin } from 'workbox-expiration'
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
+import { appPath, readPushMessage } from './features/push/notification'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -35,21 +36,10 @@ self.addEventListener('message', (event) => {
    if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting()
 })
 
-/** What the server sends (backend/src/push/pushSender.ts `PushMessage`). */
-type PushMessage = { title: string; body: string; url: string; tag: string }
-
-/** Only paths of this app; anything else opens the start page. */
-const appPath = (url: unknown) => (typeof url === 'string' && url.startsWith('/') && !/^\/[/\\]/.test(url) ? url : '/')
-
 // Every push shows a notification (browsers require it). The tag makes a newer notification
 // from the same source (e.g. the same person sniffing again) replace the older one.
 self.addEventListener('push', (event) => {
-   let message: PushMessage
-   try {
-      message = event.data?.json() as PushMessage
-   } catch {
-      message = { title: 'Hearth', body: event.data?.text() ?? '', url: '/', tag: 'hearth' }
-   }
+   const message = readPushMessage(event.data, self.location.origin)
    event.waitUntil(
       self.registration.showNotification(message.title, {
          body: message.body,
@@ -57,7 +47,7 @@ self.addEventListener('push', (event) => {
          // Android's status bar icon: only the alpha channel counts, so an opaque icon is a white square.
          badge: '/badge-96x96.png',
          tag: message.tag,
-         data: { url: appPath(message.url) },
+         data: { url: message.url },
       }),
    )
 })
@@ -65,7 +55,7 @@ self.addEventListener('push', (event) => {
 // Tapping it opens the page it's about: in an open Hearth window if there is one.
 self.addEventListener('notificationclick', (event) => {
    event.notification.close()
-   const url = appPath((event.notification.data as { url?: unknown } | null)?.url)
+   const url = appPath((event.notification.data as { url?: unknown } | null)?.url, self.location.origin)
    event.waitUntil(
       (async () => {
          const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })

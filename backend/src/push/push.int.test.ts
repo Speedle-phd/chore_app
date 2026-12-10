@@ -1,6 +1,7 @@
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
+import { createSessions, sessionConfig } from '../auth/sessions'
 import { loadEnv } from '../config/env'
 import { Membership } from '../models/membershipModel'
 import { PushSubscription } from '../models/pushSubscriptionModel'
@@ -114,6 +115,60 @@ describe('push devices (Account → Notifications)', () => {
       expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
    })
 
+   it('keeps at most 10 devices per account, dropping the least recently active', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const first = subscription()
+      await as(ada.cookie).post('/api/account/push/subscriptions', first)
+      const rest = Array.from({ length: 10 }, subscription)
+      for (const s of rest) await as(ada.cookie).post('/api/account/push/subscriptions', s)
+      const endpoints = (await PushSubscription.find({ userId: ada.user._id }).lean()).map((s) => s.endpoint)
+      expect(endpoints).toHaveLength(10)
+      expect(endpoints).not.toContain(first.endpoint)
+   })
+
+   it('devices go with the session that turned them on', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const otherLogin = await request(app).post('/api/auth/login').set(H).send({ email: ada.user.email, password: TEST_PASSWORD })
+      const laptop = String(otherLogin.headers['set-cookie']?.[0] ?? '').split(';')[0] ?? ''
+      const third = await request(app).post('/api/auth/login').set(H).send({ email: ada.user.email, password: TEST_PASSWORD })
+      const tablet = String(third.headers['set-cookie']?.[0] ?? '').split(';')[0] ?? ''
+      const [phoneSub, laptopSub, tabletSub] = [subscription(), subscription(), subscription()]
+      await as(ada.cookie).post('/api/account/push/subscriptions', phoneSub)
+      await as(laptop).post('/api/account/push/subscriptions', laptopSub)
+      await as(tablet).post('/api/account/push/subscriptions', tabletSub)
+      const left = async () => (await PushSubscription.find({ userId: ada.user._id }).lean()).map((s) => s.endpoint).sort()
+
+      // Removing one signed-in device from the list takes its notifications along.
+      const sessions = (await as(ada.cookie).get('/api/auth/sessions')).body as { id: string; current: boolean }[]
+      const laptopSession = (await as(laptop).get('/api/auth/sessions')).body.find((s: { current: boolean }) => s.current).id as string
+      expect(sessions.some((s) => s.id === laptopSession)).toBe(true)
+      expect((await as(ada.cookie).delete(`/api/auth/sessions/${laptopSession}`)).status).toBe(204)
+      expect(await left()).toEqual([phoneSub.endpoint, tabletSub.endpoint].sort())
+
+      // "Sign out everywhere else" keeps only this device's.
+      expect((await as(ada.cookie).delete('/api/auth/sessions')).status).toBe(200)
+      expect(await left()).toEqual([phoneSub.endpoint])
+   })
+
+   it('a password reset removes every device', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      await as(ada.cookie).post('/api/account/push/subscriptions', subscription())
+      await PushSubscription.create({ userId: ada.user._id, endpoint: subscription().endpoint, keys: subscription().keys }) // from before sessions were stored
+      await createSessions(sessionConfig(true)).endAllForUser(ada.user._id)
+      expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
+   })
+
+   it('limits device and test calls per account', async () => {
+      const limited = createApp(env, { ...deps, sendPush, pushRateLimits: { devices: 2, sniff: 2 } })
+      const ada = await signedInUser(limited, 'Ada')
+      const ben = await signedInUser(limited, 'Ben')
+      expect((await as(ada.cookie, limited).post('/api/account/push/subscriptions', subscription())).status).toBe(201)
+      expect((await as(ada.cookie, limited).post('/api/account/push/test')).status).toBe(200)
+      expect((await as(ada.cookie, limited).post('/api/account/push/test')).status).toBe(429)
+      // Another account (same IP) has its own budget.
+      expect((await as(ben.cookie, limited).post('/api/account/push/subscriptions', subscription())).status).toBe(201)
+   })
+
    it('the Anschnuffeln switch is on by default and can be turned off', async () => {
       const ada = await signedInUser(app, 'Ada')
       expect((await as(ada.cookie).get('/api/auth/me')).body.notifications).toEqual({ sniff: true })
@@ -189,6 +244,25 @@ describe('Anschnuffeln', () => {
       expect((await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })).status).toBe(200)
    })
 
+   it('requests sent at the same moment deliver only once', async () => {
+      vi.setSystemTime(new Date('2026-12-08T11:30:00Z'))
+      sent.length = 0
+      const results = await Promise.all(Array.from({ length: 5 }, () => as(cleo.cookie).post(`${base}/sniff`, { memberId: ben.mid })))
+      expect(results.map((r) => r.status).sort()).toEqual([200, 429, 429, 429, 429])
+      expect(sent).toHaveLength(1)
+   })
+
+   it('nothing delivered gives the turn back', async () => {
+      vi.setSystemTime(new Date('2026-12-08T11:40:00Z'))
+      const benUserId = (await Membership.findById(ben.mid).lean())?.userId
+      if (!benUserId) throw new Error('Ben has an account')
+      const bensDevice = (await PushSubscription.findOne({ userId: benUserId }).lean())?.endpoint ?? ''
+      answers.set(bensDevice, 'failed')
+      expect((await as(cleo.cookie).post(`${base}/sniff`, { memberId: ben.mid })).body).toEqual({ sent: 0, expired: 0, failed: 1 })
+      answers.delete(bensDevice)
+      expect((await as(cleo.cookie).post(`${base}/sniff`, { memberId: ben.mid })).status).toBe(200)
+   })
+
    it('you can sniff yourself', async () => {
       vi.setSystemTime(new Date('2026-12-08T12:00:00Z'))
       expect((await as(ada.cookie).post(`${base}/sniff`, { memberId: ada.mid })).body).toEqual({ sent: 1, expired: 0, failed: 0 })
@@ -216,6 +290,12 @@ describe('Anschnuffeln', () => {
       sent.length = 0
       await as(ada.cookie).post(`${base}/sniff`, { memberId: ben.mid })
       expect(sent[0]?.message.body).toBe('Home')
+
+      // One cooldown per pair of people, whichever shared household it's sent from.
+      const adaUserId = (await Membership.findById(ada.mid).lean())?.userId ?? null
+      await Membership.create({ householdId: second, userId: adaUserId, role: 'member' })
+      const viaSecond = await as(ada.cookie).post(`/api/households/${second}/sniff`, { memberId: (await Membership.findOne({ householdId: second, userId: benUserId }).lean())?._id.toString() })
+      expect(viaSecond.status).toBe(429)
    })
 
    it('is only for members', async () => {

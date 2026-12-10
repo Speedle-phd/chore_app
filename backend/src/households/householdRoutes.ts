@@ -54,6 +54,7 @@ export function createHouseholdRoutes(
    importLimit: RequestHandler,
    guest: GuestService,
    sniff: SniffService,
+   sniffLimit: RequestHandler,
 ) {
    const router = Router()
 
@@ -111,7 +112,7 @@ export function createHouseholdRoutes(
    one.use('/posts', createPinboardRoutes(createPinboardService()))
    one.use('/chat', createChatRoutes(createChatService()))
    one.use('/guest', createHouseholdGuestRoutes(guest))
-   one.use('/sniff', createSniffRoutes(sniff))
+   one.use('/sniff', createSniffRoutes(sniff, sniffLimit))
 
    one.get('/members', async (req, res) => {
       res.json(await households.listMembers(me(req)))

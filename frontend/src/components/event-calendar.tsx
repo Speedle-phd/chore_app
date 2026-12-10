@@ -61,7 +61,7 @@ export function EventCalendar({
    const rtl = direction === 'rtl'
 
    // Phones: swipe sideways to page, like the arrow buttons; the new page slides in from that side.
-   useSwipe(
+   const swipe = useSwipe(
       viewsRef,
       (swipe: Swipe) => {
          const buttons = controller.getButtonState()
@@ -127,6 +127,17 @@ export function EventCalendar({
                plugins={[...plugins, ...userPlugins]}
                popoverCloseContent={() => <EventCalendarCloseIcon />}
                {...restOptions}
+               // A selected entry drags or resizes at once on touch (no long press), so a quick
+               // flick could move it and page the view together: a touch that moves an entry
+               // isn't a swipe.
+               eventDragStart={(info) => {
+                  swipe.cancel()
+                  restOptions.eventDragStart?.(info)
+               }}
+               eventResizeStart={(info) => {
+                  swipe.cancel()
+                  restOptions.eventResizeStart?.(info)
+               }}
             />
          </div>
       </div>

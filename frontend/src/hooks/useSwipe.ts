@@ -27,34 +27,38 @@ export function swipeDirection(start: Point, end: Point, rtl = false): Swipe | n
 
 export const startsAtScreenEdge = (x: number, screenWidth: number) => x < SWIPE.edge || x > screenWidth - SWIPE.edge
 
-/** Calls `onSwipe` for one-finger sideways swipes on the element (touch only; mouse and pen keep dragging). */
+/**
+ * Calls `onSwipe` for one-finger sideways swipes on the element (touch events only, so the mouse
+ * keeps dragging; a stylus on Android sends touch events and counts as a finger). `cancel()` makes
+ * the current touch not count, e.g. once it started dragging something.
+ */
 export function useSwipe(ref: RefObject<HTMLElement | null>, onSwipe: (swipe: Swipe) => void, rtl = false) {
    const latest = useRef(onSwipe)
+   const start = useRef<Point | null>(null)
    useEffect(() => {
       latest.current = onSwipe
    })
    useEffect(() => {
       const el = ref.current
       if (!el) return
-      let start: Point | null = null
       const onStart = (e: TouchEvent) => {
          const touch = e.touches[0]
          const inDialog = e.target instanceof Element && e.target.closest('[role="dialog"]')
-         start =
+         start.current =
             e.touches.length === 1 && touch && !inDialog && !startsAtScreenEdge(touch.clientX, window.innerWidth)
                ? { x: touch.clientX, y: touch.clientY, at: e.timeStamp }
                : null // a second finger (pinch) cancels
       }
       const onEnd = (e: TouchEvent) => {
          const touch = e.changedTouches[0]
-         const from = start
-         start = null
+         const from = start.current
+         start.current = null
          if (!from || !touch || e.touches.length > 0) return
          const swipe = swipeDirection(from, { x: touch.clientX, y: touch.clientY, at: e.timeStamp }, rtl)
          if (swipe) latest.current(swipe)
       }
       const onCancel = () => {
-         start = null
+         start.current = null
       }
       el.addEventListener('touchstart', onStart, { passive: true })
       el.addEventListener('touchend', onEnd, { passive: true })
@@ -65,4 +69,9 @@ export function useSwipe(ref: RefObject<HTMLElement | null>, onSwipe: (swipe: Sw
          el.removeEventListener('touchcancel', onCancel)
       }
    }, [ref, rtl])
+   return {
+      cancel: () => {
+         start.current = null
+      },
+   }
 }

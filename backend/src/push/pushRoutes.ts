@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express'
+import { Router, type Request, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { isPushEndpoint } from '../domain/push'
 import { UnauthorizedError } from '../errors'
@@ -13,13 +13,17 @@ const subscriptionSchema = z.object({
    }),
 })
 
-const userIdOf = (req: Request) => {
+const authOf = (req: Request) => {
    if (!req.auth) throw new UnauthorizedError('Not signed in')
-   return req.auth.userId
+   return req.auth
 }
+const userIdOf = (req: Request) => authOf(req).userId
 
-/** Mounted at /api/account/push behind requireSession: this account's devices. */
-export function createPushRoutes(push: PushService) {
+/**
+ * Mounted at /api/account/push behind requireSession: this account's devices. `limit` (per
+ * account) guards the calls that store devices or send.
+ */
+export function createPushRoutes(push: PushService, limit: RequestHandler) {
    const router = Router()
 
    /** The server's public VAPID key; null = push isn't set up on this server. */
@@ -29,16 +33,17 @@ export function createPushRoutes(push: PushService) {
    router.get('/subscriptions', async (req, res) => {
       res.json(await push.list(userIdOf(req)))
    })
-   router.post('/subscriptions', async (req, res) => {
+   router.post('/subscriptions', limit, async (req, res) => {
       const input = subscriptionSchema.parse(req.body)
-      res.status(201).json(await push.subscribe(userIdOf(req), input, req.get('user-agent') ?? ''))
+      const { userId, sessionHash } = authOf(req)
+      res.status(201).json(await push.subscribe(userId, sessionHash, input, req.get('user-agent') ?? ''))
    })
    router.delete('/subscriptions/:id', async (req, res) => {
       await push.remove(userIdOf(req), String(req.params.id))
       res.status(204).end()
    })
    /** One notification to all of my devices. */
-   router.post('/test', async (req, res) => {
+   router.post('/test', limit, async (req, res) => {
       res.json(
          await push.deliver(
             [userIdOf(req)],

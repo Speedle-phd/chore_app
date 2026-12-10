@@ -20,7 +20,12 @@ const REFUSALS: Record<Exclude<SniffStatus, 'ready'>, (name: string) => string> 
  */
 export function createSniffService(push: PushService) {
    const lastSniff = new Map<string, number>()
-   const pairKey = (from: Types.ObjectId, to: Types.ObjectId) => `${from.toString()}|${to.toString()}`
+   /**
+    * Per pair of people, not memberships: two people sharing several households still get one
+    * sniff per cooldown. Profiles (no account) can't be sniffed; their membership id stands in.
+    */
+   type Person = { _id: Types.ObjectId; userId?: Types.ObjectId | null }
+   const pairKey = (from: Person, to: Person) => `${(from.userId ?? from._id).toString()}|${(to.userId ?? to._id).toString()}`
 
    async function requireSwitchedOn(me: MembershipType) {
       const household = await Household.findById(me.householdId).select('name motivation').lean()
@@ -62,7 +67,7 @@ export function createSniffService(push: PushService) {
             members: list.map((p) => ({
                memberId: p.membership._id.toString(),
                status: p.status,
-               cooldownSeconds: cooldownLeft(lastSniff.get(pairKey(me._id, p.membership._id)), now.getTime()),
+               cooldownSeconds: cooldownLeft(lastSniff.get(pairKey(me, p.membership)), now.getTime()),
             })),
          }
       },
@@ -77,27 +82,40 @@ export function createSniffService(push: PushService) {
             throw new NotFoundError('Member not found')
          }
          if (target.status !== 'ready') throw new ConflictError(REFUSALS[target.status](target.name))
-         const key = pairKey(me._id, target.membership._id)
-         const wait = cooldownLeft(lastSniff.get(key), now.getTime())
+         const key = pairKey(me, target.membership)
+         const previous = lastSniff.get(key)
+         const wait = cooldownLeft(previous, now.getTime())
          if (wait > 0) throw new TooManyRequestsError(`You can sniff ${target.name} again in ${wait} s.`, wait)
-
-         const sender = list.find((p) => p.membership._id.equals(me._id))
-         const theirHouseholds = await Membership.countDocuments({ userId: target.membership.userId })
-         const text = sniffMessage({ from: sender?.name ?? 'Someone', householdName: theirHouseholds > 1 ? household.name : null })
-         const result = await push.deliver(
-            [target.membership.userId],
-            {
-               ...text,
-               url: `/board?tab=sniff&household=${me.householdId.toString()}&from=${me._id.toString()}`,
-               tag: sniffTopic(me._id.toString()),
-            },
-            { ttlSeconds: SNIFF_TTL_SECONDS, topic: sniffTopic(me._id.toString()) },
-         )
-         if (result.sent > 0) {
-            lastSniff.set(key, now.getTime())
-            // Forget pairs whose cooldown is over, so the map stays small.
-            if (lastSniff.size > 1000) for (const [k, at] of lastSniff) if (at + SNIFF_COOLDOWN_MS <= now.getTime()) lastSniff.delete(k)
+         // Taken before the first await, so requests arriving at the same time see it; given back
+         // when nothing reached a device.
+         lastSniff.set(key, now.getTime())
+         const giveBack = () => {
+            if (lastSniff.get(key) !== now.getTime()) return
+            if (previous === undefined) lastSniff.delete(key)
+            else lastSniff.set(key, previous)
          }
+
+         let result: DeliveryResult
+         try {
+            const sender = list.find((p) => p.membership._id.equals(me._id))
+            const theirHouseholds = await Membership.countDocuments({ userId: target.membership.userId })
+            const text = sniffMessage({ from: sender?.name ?? 'Someone', householdName: theirHouseholds > 1 ? household.name : null })
+            result = await push.deliver(
+               [target.membership.userId],
+               {
+                  ...text,
+                  url: `/board?tab=sniff&household=${me.householdId.toString()}&from=${me._id.toString()}`,
+                  tag: sniffTopic(me._id.toString()),
+               },
+               { ttlSeconds: SNIFF_TTL_SECONDS, topic: sniffTopic(me._id.toString()) },
+            )
+         } catch (error) {
+            giveBack()
+            throw error
+         }
+         if (result.sent === 0) giveBack()
+         // Forget pairs whose cooldown is over, so the map stays small.
+         if (lastSniff.size > 1000) for (const [k, at] of lastSniff) if (at + SNIFF_COOLDOWN_MS <= now.getTime()) lastSniff.delete(k)
          return result
       },
    }

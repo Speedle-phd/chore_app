@@ -53,6 +53,12 @@ const FEED_RATE_LIMIT = 300
 const IMPORT_RATE_LIMIT = 60
 /** Guest page views per IP per 15 minutes (a guest reloading now and then). App choice. */
 const GUEST_PAGE_RATE_LIMIT = 120
+/**
+ * Per account per 15 minutes. Storing a push device or sending a test notification: turning
+ * notifications on now and then. Sniffing: the 30 s cooldown per person already allows plenty;
+ * this caps the total. App choices.
+ */
+const PUSH_RATE_LIMITS = { devices: 30, sniff: 60 }
 
 /** Replaceable collaborators (tests swap in fakes for email and the breach API). */
 export type AppDeps = {
@@ -65,6 +71,8 @@ export type AppDeps = {
    allowFetchAddress?: (address: string) => boolean
    /** Tests only: a fake Web Push sender (push then counts as set up, whatever the VAPID keys). */
    sendPush?: SendPush
+   /** Tests only: smaller per-account limits for push devices/test sends and sniffs. */
+   pushRateLimits?: typeof PUSH_RATE_LIMITS
 }
 
 /** Builds the HTTP app without starting a server or connecting to MongoDB (testable). */
@@ -127,7 +135,8 @@ export function createApp(env: Env, deps: AppDeps = {}) {
 
    app.use('/api/auth/passkeys', createPasskeyRoutes(passkeys, sessions, limits.login))
    app.use('/api/auth', createAuthRoutes(auth, sessions, limits))
-   app.use('/api/account/push', sessions.requireSession, createPushRoutes(push))
+   const pushLimits = deps.pushRateLimits ?? PUSH_RATE_LIMITS
+   app.use('/api/account/push', sessions.requireSession, createPushRoutes(push, limiter(pushLimits.devices, { perAccount: true })))
    app.use('/api/account', sessions.requireSession, createAccountRoutes(account, sessions))
    app.use('/api/users', sessions.requireSession, createUserSearchRoutes(limits.search))
    app.use(
@@ -145,6 +154,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          limiter(IMPORT_RATE_LIMIT),
          guest,
          createSniffService(push),
+         limiter(pushLimits.sniff, { perAccount: true }),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

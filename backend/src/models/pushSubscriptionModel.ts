@@ -14,6 +14,12 @@ const pushSubscriptionSchema = new Schema(
          type: new Schema({ p256dh: { type: String, required: true }, auth: { type: String, required: true } }, { _id: false }),
          required: true,
       },
+      /**
+       * The session (hash) that turned it on. Ending that session elsewhere (sign out everywhere,
+       * removing a session, password change/reset) removes the device too. null = subscribed before
+       * this was stored; such devices go with "sign out everywhere".
+       */
+      sessionHash: { type: String, default: null, index: true },
       /** Browser user agent when it subscribed; the client turns it into "Edge on Windows". */
       userAgent: { type: String, default: '' },
       lastSuccessAt: { type: Date, default: null },

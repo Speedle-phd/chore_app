@@ -2,6 +2,7 @@ import type { CookieOptions, NextFunction, Request, Response } from 'express'
 import type { Types } from 'mongoose'
 import { UnauthorizedError } from '../errors'
 import { Session } from '../models/sessionModel'
+import { forgetSessionDevices } from '../push/pushService'
 import { realtime } from '../socket/realtime'
 import { randomToken, sha256 } from './crypto'
 
@@ -68,12 +69,16 @@ export function createSessions({ cookieName, secure }: SessionConfig) {
       return ended?.userId ?? null
    }
 
-   /** Revokes every session of a user, optionally keeping the current one. Live connections are cut too. */
+   /**
+    * Revokes every session of a user, optionally keeping the current one. Live connections are cut
+    * too, and the push devices of those sessions stop receiving notifications.
+    */
    async function endAllForUser(userId: Types.ObjectId, exceptHash?: string) {
       const filter = exceptHash ? { userId, idHash: { $ne: exceptHash } } : { userId }
       const hashes = (await Session.find(filter).select('idHash').lean()).map((s) => s.idHash)
       const { deletedCount } = await Session.deleteMany(filter)
       realtime.endSessions(hashes)
+      await forgetSessionDevices(userId, { allBut: exceptHash ?? null })
       return { deletedCount }
    }
 

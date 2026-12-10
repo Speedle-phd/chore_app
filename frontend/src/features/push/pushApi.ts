@@ -111,15 +111,19 @@ export function useSetNotifications() {
 
 /**
  * On sign-out: this browser stops receiving the account's notifications. Uses the API while the
- * session still exists; the browser-side unsubscribe also covers a failed request (the push
- * service then reports the subscription as gone and the server deletes it).
+ * session still exists; the browser-side unsubscribe happens even when that fails (offline,
+ * session already expired), and the push service then reports the subscription as gone, so the
+ * server deletes it on the next send.
  */
 export async function forgetThisDevice() {
    if (!('serviceWorker' in navigator)) return
    const subscription = await (await registration())?.pushManager.getSubscription()
    if (!subscription) return
-   const devices = (await api.get<PushDevice[]>('/account/push/subscriptions')).data
-   const mine = devices.find((d) => d.endpoint === subscription.endpoint)
-   if (mine) await api.delete(`/account/push/subscriptions/${mine.id}`)
-   await subscription.unsubscribe()
+   try {
+      const devices = (await api.get<PushDevice[]>('/account/push/subscriptions')).data
+      const mine = devices.find((d) => d.endpoint === subscription.endpoint)
+      if (mine) await api.delete(`/account/push/subscriptions/${mine.id}`)
+   } finally {
+      await subscription.unsubscribe()
+   }
 }

@@ -1,9 +1,10 @@
 import { Router } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { NotFoundError, TooManyRequestsError, UnauthorizedError } from '../errors'
 import { realtime } from '../socket/realtime'
 import { isValidObjectId } from 'mongoose'
 import { Session } from '../models/sessionModel'
+import { forgetSessionDevices } from '../push/pushService'
 import { User } from '../models/userModel'
 import { audit } from './audit'
 import {
@@ -26,12 +27,17 @@ const CHECK_EMAIL = {
    message: 'If that address can be used, we’ve sent an email with the next step.',
 }
 
-export function limiter(limit: number) {
+/**
+ * Requests per 15 minutes. Per IP by default; `perAccount` counts per signed-in account instead
+ * (behind requireSession), so a household behind one router doesn't share one budget.
+ */
+export function limiter(limit: number, options: { perAccount?: boolean } = {}) {
    return rateLimit({
       windowMs: 15 * 60_000,
       limit,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      ...(options.perAccount ? { keyGenerator: (req) => req.auth?.userId.toString() ?? ipKeyGenerator(req.ip ?? '') } : {}),
       handler: (_req, _res, next, options) =>
          next(
             new TooManyRequestsError(
@@ -171,6 +177,7 @@ export function createAuthRoutes(
          : null
       if (!removed) throw new NotFoundError('Session not found')
       realtime.endSessions([removed.idHash])
+      await forgetSessionDevices(auth_.userId, { only: [removed.idHash] })
       await audit(req, 'session_revoked', auth_.userId)
       res.status(204).end()
    })

@@ -23,3 +23,9 @@ export function isPushEndpoint(endpoint: string): boolean {
 
 /** Send attempts in a row that may fail (other than "gone") before a subscription is dropped. App choice. */
 export const MAX_PUSH_FAILURES = 5
+
+/**
+ * Devices per account. A new one beyond this replaces the least recently active, so made-up
+ * endpoints can't multiply every send. App choice: phones, tablets and a few browsers fit.
+ */
+export const MAX_PUSH_DEVICES = 10

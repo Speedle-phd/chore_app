@@ -1,6 +1,6 @@
 import { Types } from 'mongoose'
 import { StatusCodes } from 'http-status-codes'
-import { MAX_PUSH_FAILURES } from '../domain/push'
+import { MAX_PUSH_DEVICES, MAX_PUSH_FAILURES } from '../domain/push'
 import { AppError, NotFoundError } from '../errors'
 import { Membership } from '../models/membershipModel'
 import { PushSubscription, type PushSubscriptionType } from '../models/pushSubscriptionModel'
@@ -25,17 +25,30 @@ export class PushNotConfiguredError extends AppError {
    }
 }
 
+const isDuplicateKey = (error: unknown) => (error as { code?: number }).code === 11000
+
+/** Who can be sniffed changed: refresh the Anschnuffeln tab in each of these people's households. */
+async function devicesChanged(userIds: Types.ObjectId[]) {
+   const households = await Membership.distinct('householdId', { userId: { $in: userIds } })
+   for (const hid of households) realtime.householdChanged(hid, 'sniff')
+}
+
+/**
+ * Removes an account's devices whose session just ended elsewhere: every device (`allBut: null`),
+ * all but the current session's, or those of exactly these sessions. Devices stored before
+ * sessions were recorded have none, so they count as "not the current one".
+ */
+export async function forgetSessionDevices(userId: Types.ObjectId, sessions: { allBut: string | null } | { only: string[] }) {
+   const sessionHash = 'only' in sessions ? { $in: sessions.only } : sessions.allBut ? { $ne: sessions.allBut } : null
+   const { deletedCount } = await PushSubscription.deleteMany(sessionHash ? { userId, sessionHash } : { userId })
+   if (deletedCount) await devicesChanged([userId])
+}
+
 /**
  * Devices that receive push for an account, and sending to them. `sendPush` is null when the
  * server has no VAPID keys: everything still answers, sending says push isn't set up.
  */
 export function createPushService(deps: { sendPush: SendPush | null; publicKey: string | null }) {
-   /** Who can be sniffed changed: refresh the Anschnuffeln tab in each of these people's households. */
-   async function devicesChanged(userIds: Types.ObjectId[]) {
-      const households = await Membership.distinct('householdId', { userId: { $in: userIds } })
-      for (const hid of households) realtime.householdChanged(hid, 'sniff')
-   }
-
    return {
       configured: deps.sendPush !== null,
 
@@ -47,17 +60,30 @@ export function createPushService(deps: { sendPush: SendPush | null; publicKey: 
       },
 
       /**
-       * This device. A browser that subscribed under another account (shared computer) now belongs
-       * to whoever subscribed last: one endpoint, one owner.
+       * This device, tied to the session that turned it on. A browser that subscribed under another
+       * account (shared computer) now belongs to whoever subscribed last: one endpoint, one owner.
+       * Beyond MAX_PUSH_DEVICES the account's least recently active other devices go.
        */
-      async subscribe(userId: Types.ObjectId, input: SubscriptionInput, userAgent: string) {
+      async subscribe(userId: Types.ObjectId, sessionHash: string, input: SubscriptionInput, userAgent: string) {
          if (!deps.sendPush) throw new PushNotConfiguredError()
          const previous = await PushSubscription.findOne({ endpoint: input.endpoint }).select('userId').lean()
-         const saved = await PushSubscription.findOneAndUpdate(
-            { endpoint: input.endpoint },
-            { $set: { userId, keys: input.keys, userAgent: userAgent.slice(0, 500), failures: 0 } },
-            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
-         )
+         const upsert = () =>
+            PushSubscription.findOneAndUpdate(
+               { endpoint: input.endpoint },
+               { $set: { userId, sessionHash, keys: input.keys, userAgent: userAgent.slice(0, 500), failures: 0 } },
+               { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+            )
+         // Two first subscriptions of one endpoint at once: the loser's insert hits the unique index, its retry updates.
+         const saved = await upsert().catch((error: unknown) => {
+            if (isDuplicateKey(error)) return upsert()
+            throw error
+         })
+         const extra = await PushSubscription.find({ userId, _id: { $ne: saved._id } })
+            .sort({ updatedAt: -1 })
+            .skip(MAX_PUSH_DEVICES - 1)
+            .select('_id')
+            .lean()
+         if (extra.length) await PushSubscription.deleteMany({ _id: { $in: extra.map((s) => s._id) } })
          await devicesChanged(previous && !previous.userId.equals(userId) ? [userId, previous.userId] : [userId])
          return deviceView(saved)
       },
