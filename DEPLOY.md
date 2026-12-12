@@ -53,20 +53,23 @@ docker compose -f compose.prod.yaml --env-file .env.production ps   # all "healt
 
 Open `https://<your domain>` and create your account.
 
-**Push notifications (optional):** Account → Notifications and Board → Anschnuffeln need a VAPID
-key pair. Generate it once and keep it: new keys cut off every device that turned notifications on.
+**Push notifications (optional):** Account → Notifications, Board → Anschnuffeln, shopping and
+"your turn" notifications (backend) and the morning summary (worker) need a VAPID key pair. Both
+the backend and the worker read the same three variables. Generate the pair once and keep it: new
+keys cut off every device that turned notifications on.
 
 ```bash
 docker run --rm node:24-alpine npx --yes web-push@3.6.7 generate-vapid-keys
 # put both keys into .env.production, plus how the push services can reach you:
 #   VAPID_PUBLIC_KEY=…  VAPID_PRIVATE_KEY=…  VAPID_SUBJECT=mailto:you@example.org (or https://<your domain>)
-# then restart the backend (behind nginx: leave out -f, see "Updates"):
-docker compose -f compose.prod.yaml --env-file .env.production up -d backend
+# then recreate the backend and the worker (behind nginx: leave out -f, see "Updates"):
+docker compose -f compose.prod.yaml --env-file .env.production up -d backend worker
 ```
 
 Without the keys everything else works and the app says "Push notifications aren't set up on this
-server". The backend needs outbound HTTPS to the browsers' push services (Google FCM, Mozilla,
-Microsoft WNS, Apple).
+server". The backend and the worker need outbound HTTPS to the browsers' push services (Google
+FCM, Mozilla, Microsoft WNS, Apple). `docker compose restart` keeps a container's old environment:
+after changing these variables use `up -d`.
 
 The mailer refuses to start without SMTP settings, and refuses to send a
 password unencrypted (`SMTP_STARTTLS` must be `true` when `SMTP_USER` is set),

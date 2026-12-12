@@ -18,6 +18,9 @@ export function createPushSender(vapid: NonNullable<Env['vapid']>, log: (message
          await webpush.sendNotification(target, JSON.stringify(message), {
             vapidDetails: vapid,
             TTL: options.ttlSeconds,
+            // web-push defaults to "normal", which Android may hold back while the phone sleeps (Doze)
+            // until it wakes. Every Hearth push shows a notification, so "high" is allowed. App choice.
+            urgency: 'high',
             timeout: TIMEOUT_MS,
             ...(options.topic ? { topic: options.topic } : {}),
          })

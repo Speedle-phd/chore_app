@@ -2,11 +2,12 @@ import type { Types } from 'mongoose'
 import { Temporal } from 'temporal-polyfill'
 import { createCalendarService } from '../calendar/calendarService'
 import { digestDate, digestGroups, FALLBACK_TIME_ZONE, MAX_DIGEST_ATTEMPTS, type DigestReminder } from '../domain/digest'
+import { wants } from '../domain/notify'
 import type { SendMail } from '../mail/mailer'
 import { Household } from '../models/householdModel'
 import { Membership } from '../models/membershipModel'
 import { Reminder } from '../models/reminderModel'
-import { ReminderDigest } from '../models/reminderDigestModel'
+import { ReminderDigest, type DailyPush } from '../models/reminderDigestModel'
 import { User } from '../models/userModel'
 import { createReminderService } from './reminderService'
 
@@ -31,7 +32,7 @@ export async function runReminderDigests({ now, sendMail, appUrl, log = () => {}
    const memberships = await Membership.find({ _id: { $in: subscriberIds }, userId: { $type: 'objectId' } })
    const byUser = Map.groupBy(memberships, (m) => (m.userId as Types.ObjectId).toString())
    const users = await User.find({ _id: { $in: [...byUser.keys()] } })
-      .select('email fname timezone emailVerifiedAt')
+      .select('email fname timezone emailVerifiedAt notifications')
       .lean()
    const instant = Temporal.Instant.fromEpochMilliseconds(now.getTime())
 
@@ -39,12 +40,12 @@ export async function runReminderDigests({ now, sendMail, appUrl, log = () => {}
       run.checked++
       const timeZone = user.timezone ?? FALLBACK_TIME_ZONE
       const date = digestDate(instant, timeZone)
-      // Before 08:00 locally, or no confirmed address: nothing to do (yet).
-      if (!date || !user.emailVerifiedAt) {
+      // Before 08:00 locally, no confirmed address, or reminder e-mails switched off: nothing to do (yet).
+      if (!date || !user.emailVerifiedAt || !wants(user.notifications, 'emailDigest')) {
          run.skipped++
          continue
       }
-      if (!(await claim(user._id, date, now))) {
+      if (!(await claimDay(ReminderDigest, user._id, date, now))) {
          run.skipped++
          continue
       }
@@ -85,12 +86,12 @@ export async function runReminderDigests({ now, sendMail, appUrl, log = () => {}
 }
 
 /**
- * Claims a person's day: creates it, or takes it over when it failed earlier
- * (under the attempt limit) or its lock expired. Sent days never match.
+ * Claims a person's day (e-mail or morning push): creates it, or takes it over when it failed
+ * earlier (under the attempt limit) or its lock expired. Sent days never match.
  */
-async function claim(userId: Types.ObjectId, date: string, now: Date): Promise<boolean> {
+export async function claimDay(days: typeof ReminderDigest | typeof DailyPush, userId: Types.ObjectId, date: string, now: Date): Promise<boolean> {
    try {
-      const result = await ReminderDigest.updateOne(
+      const result = await days.updateOne(
          {
             userId,
             date,

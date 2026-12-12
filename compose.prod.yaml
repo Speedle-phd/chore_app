@@ -83,6 +83,10 @@ services:
       APP_URL: ${APP_URL:-https://${DOMAIN}}
       MAILER_URL: http://mailer:8000
       MAILER_KEY: ${MAILER_KEY:?Set MAILER_KEY (at least 32 characters)}
+      # The morning push (optional, like the backend's).
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     healthcheck:
       # The worker has no HTTP port: healthy while it keeps finishing runs (heartbeat file).
       test: ["CMD", "node", "-e", "const s=require('fs').statSync('/tmp/worker-heartbeat'); process.exit(Date.now()-s.mtimeMs < 20*60*1000 ? 0 : 1)"]

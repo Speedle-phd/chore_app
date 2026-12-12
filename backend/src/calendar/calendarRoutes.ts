@@ -14,6 +14,7 @@ import {
    statusSchema,
 } from './calendarSchemas'
 import type { CalendarService } from './calendarService'
+import type { TurnNotifier } from '../push/turnNotifier'
 import type { StatsService } from './statsService'
 
 const me = (req: Request): MembershipType => {
@@ -22,9 +23,13 @@ const me = (req: Request): MembershipType => {
 }
 const itemId = (req: Request) => String(req.params.id)
 
-/** Mounted under /api/households/:hid (membership checked): /calendar, /calendar-items, /chores. */
-export function createCalendarRoutes(calendar: CalendarService, stats: StatsService) {
+/**
+ * Mounted under /api/households/:hid (membership checked): /calendar, /calendar-items, /chores.
+ * `turns` tells people when a chore write makes it their turn.
+ */
+export function createCalendarRoutes(calendar: CalendarService, stats: StatsService, turns: TurnNotifier | null = null) {
    const router = Router({ mergeParams: true })
+   const watch = async (req: Request, id: string | null) => (turns ? await turns.watch(me(req), id) : () => {})
 
    router.get('/calendar', async (req, res) => {
       res.json(await calendar.list(me(req), calendarQuerySchema.parse(req.query), new Date()))
@@ -45,19 +50,29 @@ export function createCalendarRoutes(calendar: CalendarService, stats: StatsServ
       res.json(await stats.member(me(req), String(req.params.mid), statsQuerySchema.parse(req.query), new Date()))
    })
    router.post('/calendar-items', async (req, res) => {
-      res.status(201).json(await calendar.create(me(req), itemInputSchema.parse(req.body)))
+      const announce = await watch(req, null)
+      const item = await calendar.create(me(req), itemInputSchema.parse(req.body))
+      announce(item.id)
+      res.status(201).json(item)
    })
    router.get('/calendar-items/:id', async (req, res) => {
       res.json(await calendar.get(me(req), itemId(req)))
    })
    router.put('/calendar-items/:id', async (req, res) => {
-      res.json(await calendar.update(me(req), itemId(req), itemInputSchema.parse(req.body)))
+      const input = itemInputSchema.parse(req.body)
+      const announce = await watch(req, itemId(req))
+      const item = await calendar.update(me(req), itemId(req), input)
+      announce()
+      res.json(item)
    })
    router.post('/calendar-items/:id/archive', async (req, res) => {
       res.json(await calendar.archive(me(req), itemId(req), new Date()))
    })
    router.post('/calendar-items/:id/restore', async (req, res) => {
-      res.json(await calendar.restore(me(req), itemId(req), new Date()))
+      const announce = await watch(req, itemId(req))
+      const item = await calendar.restore(me(req), itemId(req), new Date())
+      announce()
+      res.json(item)
    })
    router.delete('/calendar-items/:id', async (req, res) => {
       await calendar.remove(me(req), itemId(req))
@@ -67,18 +82,26 @@ export function createCalendarRoutes(calendar: CalendarService, stats: StatsServ
    router.patch('/calendar-items/:id/occurrences/:originalStart', async (req, res) => {
       const { id, originalStart } = occurrenceParamsSchema.parse(req.params)
       const { scope } = changeScopeSchema.parse(req.query)
-      await calendar.changeOccurrence(me(req), id, originalStart, scope, occurrenceChangeSchema.parse(req.body))
+      const change = occurrenceChangeSchema.parse(req.body)
+      const announce = await watch(req, id)
+      await calendar.changeOccurrence(me(req), id, originalStart, scope, change)
+      announce()
       res.status(204).end()
    })
    router.delete('/calendar-items/:id/occurrences/:originalStart', async (req, res) => {
       const { id, originalStart } = occurrenceParamsSchema.parse(req.params)
       const { scope } = deleteScopeSchema.parse(req.query)
+      const announce = await watch(req, id)
       await calendar.removeOccurrence(me(req), id, originalStart, scope)
+      announce()
       res.status(204).end()
    })
    router.post('/calendar-items/:id/occurrences/:originalStart/status', async (req, res) => {
       const { id, originalStart } = occurrenceParamsSchema.parse(req.params)
-      await calendar.setStatus(me(req), id, originalStart, statusSchema.parse(req.body), new Date())
+      const status = statusSchema.parse(req.body)
+      const announce = await watch(req, id)
+      await calendar.setStatus(me(req), id, originalStart, status, new Date())
+      announce()
       res.status(204).end()
    })
 

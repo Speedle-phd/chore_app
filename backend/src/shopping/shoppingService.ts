@@ -9,6 +9,7 @@ import { Household } from '../models/householdModel'
 import { Membership, type MembershipType } from '../models/membershipModel'
 import { ItemMemory, ShoppingCategory, ShoppingItem, ShoppingList } from '../models/shoppingModels'
 import { realtime } from '../socket/realtime'
+import type { ShoppingNotifier } from '../push/shoppingNotifier'
 import type { ItemInput, ItemUpdate } from './shoppingSchemas'
 import { categoryView, itemView, listView } from './shoppingViews'
 
@@ -17,7 +18,8 @@ export const FIRST_LIST_NAME = 'Groceries'
 /** Remembered items considered for suggestions (most used first). */
 const MEMORY_SCAN = 2000
 
-export function createShoppingService() {
+/** `added`: told about items someone put on a list (push notifications for the others). */
+export function createShoppingService(deps: { added?: ShoppingNotifier['added'] } = {}) {
    const changed = (me: MembershipType) => realtime.householdChanged(me.householdId, 'shopping')
 
    /** Default categories and the first list, created once per household (claimed atomically). */
@@ -162,6 +164,7 @@ export function createShoppingService() {
          const list = await findList(me, listId)
          const item = await add(me, list._id, input)
          changed(me)
+         deps.added?.(me, list._id, [item])
          return itemView(item)
       },
 
@@ -171,6 +174,7 @@ export function createShoppingService() {
          const items = []
          for (const input of inputs) items.push(await add(me, list._id, input))
          changed(me)
+         deps.added?.(me, list._id, items)
          return items.map(itemView)
       },
 

@@ -152,7 +152,7 @@ function dueOf(item: { allDay: boolean }, end: string, viewerZone: string): Temp
 }
 
 /** Local calendar date of an occurrence start for the viewer. */
-function dateOf(instance: { allDay: boolean; start: string }, zone: string): string {
+export function dateOf(instance: { allDay: boolean; start: string }, zone: string): string {
    return instance.allDay
       ? instance.start
       : Temporal.Instant.from(instance.start).toZonedDateTimeISO(zone).toPlainDate().toString()

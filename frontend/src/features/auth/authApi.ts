@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import { api, ME_KEY } from '@/api/client'
 import { clearPendingInvite } from '@/features/invitations/invitationsApi'
 import { forgetThisDevice } from '@/features/push/pushApi'
+import type { NotificationKind } from '@/features/push/format'
 
 export type User = {
    id: string
@@ -19,8 +20,8 @@ export type User = {
    birthday: string | null
    /** IANA zone, saved from the browser (reminder digest at 08:00 local). */
    timezone: string | null
-   /** Which push notifications this person wants (all their devices). */
-   notifications: { sniff: boolean }
+   /** Which notifications this person wants (push on all their devices; `emailDigest` = reminder e-mails). */
+   notifications: Record<NotificationKind, boolean>
 }
 
 export type SignupInput = {

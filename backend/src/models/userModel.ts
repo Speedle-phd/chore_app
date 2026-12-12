@@ -24,9 +24,21 @@ const userSchema = new Schema(
       handle: { type: String, default: null, lowercase: true, trim: true },
       /** Opt-in: others may find this account by its exact @handle. */
       findableByHandle: { type: Boolean, default: false },
-      /** Which push notifications this person wants (on all their devices). Phase 6 adds more kinds. */
+      /**
+       * Which notifications this person wants (push on all their devices; `emailDigest` = the daily
+       * reminder e-mail). Missing = on (`domain/notify.ts wants`).
+       */
       notifications: {
-         type: new Schema({ sniff: { type: Boolean, default: true } }, { _id: false }),
+         type: new Schema(
+            {
+               sniff: { type: Boolean, default: true },
+               shopping: { type: Boolean, default: true },
+               turns: { type: Boolean, default: true },
+               daily: { type: Boolean, default: true },
+               emailDigest: { type: Boolean, default: true },
+            },
+            { _id: false },
+         ),
          default: () => ({}),
       },
       /** Household shown after login; validated against memberships on read. */

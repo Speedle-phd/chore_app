@@ -5,6 +5,7 @@ import { createSessions, sessionConfig } from '../auth/sessions'
 import { loadEnv } from '../config/env'
 import { Membership } from '../models/membershipModel'
 import { PushSubscription } from '../models/pushSubscriptionModel'
+import { DailyPush } from '../models/reminderDigestModel'
 import { useTestDatabase } from '../test/db'
 import { signedInUser, TEST_PASSWORD } from '../test/users'
 import type { PushMessage, PushResult, PushTarget } from './pushSender'
@@ -108,11 +109,13 @@ describe('push devices (Account → Notifications)', () => {
       expect(await PushSubscription.exists({ endpoint: flaky.endpoint })).toBeNull()
    })
 
-   it('deleting the account deletes its devices', async () => {
+   it('deleting the account deletes its devices and its morning-push days', async () => {
       const ada = await signedInUser(app, 'Ada')
       await as(ada.cookie).post('/api/account/push/subscriptions', subscription())
+      await DailyPush.create({ userId: ada.user._id, date: '2026-12-11', status: 'sent', count: 2 })
       expect((await as(ada.cookie).post('/api/account/delete', { password: TEST_PASSWORD })).status).toBe(204)
       expect(await PushSubscription.countDocuments({ userId: ada.user._id })).toBe(0)
+      expect(await DailyPush.countDocuments({ userId: ada.user._id })).toBe(0)
    })
 
    it('keeps at most 10 devices per account, dropping the least recently active', async () => {
@@ -171,9 +174,9 @@ describe('push devices (Account → Notifications)', () => {
 
    it('the Anschnuffeln switch is on by default and can be turned off', async () => {
       const ada = await signedInUser(app, 'Ada')
-      expect((await as(ada.cookie).get('/api/auth/me')).body.notifications).toEqual({ sniff: true })
+      expect((await as(ada.cookie).get('/api/auth/me')).body.notifications).toMatchObject({ sniff: true })
       const res = await as(ada.cookie).patch('/api/account/notifications', { sniff: false })
-      expect(res.body.notifications).toEqual({ sniff: false })
+      expect(res.body.notifications).toMatchObject({ sniff: false, shopping: true })
       expect((await as(ada.cookie).patch('/api/account/notifications', { sniff: 'no' })).status).toBe(400)
       expect((await as(ada.cookie).patch('/api/account/notifications', { other: true })).status).toBe(400)
    })

@@ -155,6 +155,13 @@ describe('daily reminder digest', () => {
       expect(sent.map((s) => s.to).sort()).toEqual([ada.email, ben.email].sort())
    })
 
+   it('sends nothing to someone who switched reminder e-mails off', async () => {
+      await User.updateOne({ _id: ada.userId }, { $set: { 'notifications.emailDigest': false } })
+      await runAt('2028-03-25T07:05:00Z') // Oma's birthday again
+      expect(sent.map((s) => s.to)).toEqual([ben.email])
+      await User.updateOne({ _id: ada.userId }, { $set: { 'notifications.emailDigest': true } })
+   })
+
    it('rejects an unknown time zone from the browser', async () => {
       const someone = await signedInUser(app, 'Dora')
       const res = await as(someone.cookie).patch('/api/account', { timezone: 'Mars/Olympus' })

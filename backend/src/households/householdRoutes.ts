@@ -10,6 +10,7 @@ import { createHouseholdGuestRoutes } from '../guest/guestRoutes'
 import type { GuestService } from '../guest/guestService'
 import { createSniffRoutes } from '../sniff/sniffRoutes'
 import type { SniffService } from '../sniff/sniffService'
+import type { TurnNotifier } from '../push/turnNotifier'
 import { createHouseholdIcalRoutes } from '../ical/icalRoutes'
 import type { IcalService } from '../ical/icalService'
 import { createShoppingRoutes } from '../shopping/shoppingRoutes'
@@ -55,6 +56,7 @@ export function createHouseholdRoutes(
    guest: GuestService,
    sniff: SniffService,
    sniffLimit: RequestHandler,
+   turns: TurnNotifier,
 ) {
    const router = Router()
 
@@ -102,7 +104,7 @@ export function createHouseholdRoutes(
 
    one.use('/invitations', createHouseholdInvitationRoutes(invitations))
    const stats = createStatsService(calendar)
-   one.use(createCalendarRoutes(calendar, stats))
+   one.use(createCalendarRoutes(calendar, stats, turns))
    one.use('/reminders', createReminderRoutes(reminders))
    one.use('/ical', createHouseholdIcalRoutes(ical))
    one.use('/shopping', createShoppingRoutes(shopping))

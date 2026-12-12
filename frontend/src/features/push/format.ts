@@ -1,3 +1,19 @@
+/** Server: backend/src/domain/notify.ts `NOTIFICATION_KINDS`. */
+export type NotificationKind = 'sniff' | 'shopping' | 'turns' | 'daily' | 'emailDigest'
+
+/** The switches on Account → Notifications, in this order; `emailDigest` is by e-mail, the rest push. */
+export const NOTIFICATION_SWITCHES: { kind: NotificationKind; label: string; description: string }[] = [
+   { kind: 'turns', label: 'Your turn', description: 'When a chore becomes yours: a new one, someone adds you, or taking turns comes round to you.' },
+   { kind: 'shopping', label: 'Shopping lists', description: 'When someone adds things to a list: one notification per person and list, two minutes after they start.' },
+   { kind: 'daily', label: 'Morning summary', description: 'Around 8:00: your chores for today, overdue ones and today’s reminders. Nothing due, no notification.' },
+   { kind: 'sniff', label: 'Anschnuffeln', description: 'People in your households can send you a playful nudge (Board → Anschnuffeln).' },
+]
+export const EMAIL_SWITCH = {
+   kind: 'emailDigest',
+   label: 'Reminder e-mails',
+   description: 'One e-mail around 8:00 on days something you asked to be reminded of is due (set reminders on calendar entries).',
+} as const
+
 /** What the server says after sending (backend `DeliveryResult`). */
 export type DeliveryResult = { sent: number; expired: number; failed: number }
 

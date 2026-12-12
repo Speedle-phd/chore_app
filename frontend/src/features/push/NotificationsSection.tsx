@@ -6,19 +6,16 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { useMe } from '@/features/auth/authApi'
 import { describeDevice, isMobile } from '@/lib/userAgent'
 import { EnableThisDevice } from './EnableThisDevice'
-import { deliveryText } from './format'
+import { deliveryText, EMAIL_SWITCH, NOTIFICATION_SWITCHES, type NotificationKind } from './format'
 import { usePushDevices, useRemoveDevice, useSetNotifications, useTestPush, useThisDeviceEndpoint } from './pushApi'
 
 /** Account → Notifications: this device, my devices, a test, and what I want to receive. */
 export function NotificationsSection() {
-   const me = useMe()
    const devices = usePushDevices()
    const thisEndpoint = useThisDeviceEndpoint().data
    const remove = useRemoveDevice()
    const test = useTestPush()
-   const setNotifications = useSetNotifications()
    const list = [...(devices.data ?? [])].sort((a, b) => Number(b.endpoint === thisEndpoint) - Number(a.endpoint === thisEndpoint))
-   const sniff = me.data?.notifications.sniff ?? true
 
    return (
       <div className='space-y-5'>
@@ -86,26 +83,53 @@ export function NotificationsSection() {
             </div>
          ) : null}
 
-         <label className='flex cursor-pointer items-start gap-3 rounded-xl border p-3 has-data-disabled:cursor-default'>
-            <Checkbox
-               className='mt-0.5'
-               checked={sniff}
-               disabled={!me.data || setNotifications.isPending}
-               onCheckedChange={(on) =>
-                  setNotifications.mutate(
-                     { sniff: on },
-                     {
-                        onSuccess: () => toast.success(`Anschnuffeln ${on ? 'on' : 'off'}`),
-                        onError: (e) => toast.error(apiError(e).message),
-                     },
-                  )
-               }
-            />
-            <span className='text-sm'>
-               <span className='block font-medium'>Anschnuffeln</span>
-               <span className='block text-muted-foreground'>People in your households can send you a playful nudge (Board → Anschnuffeln).</span>
-            </span>
-         </label>
+         <fieldset className='space-y-2'>
+            <legend className='mb-2 text-sm font-medium'>Push notifications</legend>
+            <p className='text-sm text-muted-foreground'>On every device above. Never about things you did yourself.</p>
+            {NOTIFICATION_SWITCHES.map((s) => (
+               <KindSwitch key={s.kind} {...s} />
+            ))}
+         </fieldset>
+         <fieldset className='space-y-2'>
+            <legend className='mb-2 text-sm font-medium'>E-mail</legend>
+            <KindSwitch {...EMAIL_SWITCH} />
+         </fieldset>
       </div>
+   )
+}
+
+/** One kind on or off (saved at once, for all devices). */
+function KindSwitch({ kind, label, description }: { kind: NotificationKind; label: string; description: string }) {
+   const me = useMe()
+   const setNotifications = useSetNotifications()
+   const on = me.data?.notifications[kind] ?? true
+   return (
+      <label className='flex cursor-pointer items-start gap-3 rounded-xl border p-3 has-data-disabled:cursor-default'>
+         <Checkbox
+            className='mt-0.5'
+            checked={on}
+            disabled={!me.data || setNotifications.isPending}
+            // Named by the title alone; the description is its hint (read once, not twice).
+            aria-labelledby={`notify-${kind}-label`}
+            aria-describedby={`notify-${kind}-hint`}
+            onCheckedChange={(next) =>
+               setNotifications.mutate(
+                  { [kind]: next },
+                  {
+                     onSuccess: () => toast.success(`${label} ${next ? 'on' : 'off'}`),
+                     onError: (e) => toast.error(apiError(e).message),
+                  },
+               )
+            }
+         />
+         <span className='text-sm'>
+            <span id={`notify-${kind}-label`} className='block font-medium'>
+               {label}
+            </span>
+            <span id={`notify-${kind}-hint`} className='block text-muted-foreground'>
+               {description}
+            </span>
+         </span>
+      </label>
    )
 }

@@ -6,6 +6,7 @@ import { userView } from '../auth/authViews'
 import type { Sessions } from '../auth/sessions'
 import { BadRequestError, ConflictError, TooManyRequestsError, UnauthorizedError } from '../errors'
 import upload from '../middleware/avatarUpload'
+import { NOTIFICATION_KINDS, type NotificationKind } from '../domain/notify'
 import { isTimeZone } from '../domain/recurrence'
 import { birthdaySchema } from '../households/householdSchemas'
 import { Membership } from '../models/membershipModel'
@@ -31,7 +32,10 @@ const updateSchema = z
       timezone: z.string().max(64).refine(isTimeZone, 'Unknown time zone.').optional(),
    })
    .strict()
-const notificationsSchema = z.object({ sniff: z.boolean() }).strict()
+const notificationsSchema = z
+   .object(Object.fromEntries(NOTIFICATION_KINDS.map((k) => [k, z.boolean().optional()])) as Record<NotificationKind, z.ZodOptional<z.ZodBoolean>>)
+   .strict()
+   .refine((v) => Object.values(v).some((on) => on !== undefined), 'Nothing to change.')
 const deleteSchema = z.object({ password: z.string().min(1, 'Enter your password.').max(256) })
 
 const userIdOf = (req: Request) => {
@@ -67,11 +71,14 @@ export function createAccountRoutes(account: AccountService, sessions: Sessions)
 
    /** Which push notifications I want (all my devices). */
    router.patch('/notifications', async (req, res) => {
-      const { sniff } = notificationsSchema.parse(req.body)
-      const user = await User.findByIdAndUpdate(userIdOf(req), { $set: { 'notifications.sniff': sniff } }, { returnDocument: 'after' })
+      const changes = notificationsSchema.parse(req.body)
+      const $set = Object.fromEntries(Object.entries(changes).flatMap(([kind, on]) => (on === undefined ? [] : [[`notifications.${kind}`, on]])))
+      const user = await User.findByIdAndUpdate(userIdOf(req), { $set }, { returnDocument: 'after' })
       if (!user) throw new UnauthorizedError('Not signed in')
       // Whether I can be sniffed changed for everyone in my households.
-      for (const hid of await Membership.distinct('householdId', { userId: user._id })) realtime.householdChanged(hid, 'sniff')
+      if (changes.sniff !== undefined) {
+         for (const hid of await Membership.distinct('householdId', { userId: user._id })) realtime.householdChanged(hid, 'sniff')
+      }
       res.json(userView(user))
    })
 

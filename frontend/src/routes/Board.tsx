@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Chat } from '@/features/chat/Chat'
 import { useUnread } from '@/features/chat/chatApi'
-import { useHousehold, useHouseholds, useMembers, useSelectHousehold } from '@/features/households/householdsApi'
+import { useHousehold, useMembers } from '@/features/households/householdsApi'
 import { Pinboard } from '@/features/pinboard/Pinboard'
 import { usePostsUnread } from '@/features/pinboard/pinboardApi'
 import { SniffPanel } from '@/features/sniff/SniffPanel'
@@ -31,21 +31,6 @@ const Board = () => {
    const [params, setParams] = useSearchParams()
    const sniffOn = household.motivation.sniff
    const tab = TABS.find((t) => t === params.get('tab') && (t !== 'sniff' || sniffOn)) ?? 'pinboard'
-   // A tapped sniff notification names its household: switch to it first (if still a member).
-   const households = useHouseholds().data
-   const selectHousehold = useSelectHousehold().mutate
-   const wanted = params.get('household')
-   useEffect(() => {
-      if (!wanted || !households) return
-      if (wanted !== household.id && households.some((h) => h.id === wanted)) selectHousehold(wanted)
-      setParams(
-         (p) => {
-            p.delete('household')
-            return p
-         },
-         { replace: true },
-      )
-   }, [wanted, households, household.id, selectHousehold, setParams])
 
    return (
       <>

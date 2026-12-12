@@ -2,7 +2,11 @@ import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import mongoose from 'mongoose'
+import pino from 'pino'
 import pinoHttp from 'pino-http'
+import { SHOPPING_BUNDLE_MS } from './domain/notify'
+import { createShoppingNotifier } from './push/shoppingNotifier'
+import { createTurnNotifier } from './push/turnNotifier'
 import type { Env } from './config/env'
 import {
    createAuthRoutes,
@@ -73,6 +77,8 @@ export type AppDeps = {
    sendPush?: SendPush
    /** Tests only: smaller per-account limits for push devices/test sends and sniffs. */
    pushRateLimits?: typeof PUSH_RATE_LIMITS
+   /** Tests only: a short shopping bundle instead of 2 minutes. */
+   shoppingBundleMs?: number
 }
 
 /** Builds the HTTP app without starting a server or connecting to MongoDB (testable). */
@@ -116,13 +122,17 @@ export function createApp(env: Env, deps: AppDeps = {}) {
    const households = createHouseholdService({ avatarDir: env.AVATAR_UPLOAD_DIR, recipeDir: env.RECIPE_UPLOAD_DIR })
    const calendar = createCalendarService()
    const ical = createIcalService({ calendar, appUrl: env.APP_URL })
-   const shopping = createShoppingService()
-   const guest = createGuestService({ appUrl: env.APP_URL })
-   const account = createAccountService({ households, sessions, avatarDir: env.AVATAR_UPLOAD_DIR })
    const push = createPushService({
       sendPush: deps.sendPush ?? (env.vapid ? createPushSender(env.vapid) : null),
       publicKey: env.vapid?.publicKey ?? (deps.sendPush ? 'test-public-key' : null),
    })
+   // Notifications are best effort: a failure is logged, the change that caused it still stands.
+   const pushLog = pino({ name: 'push', enabled: env.NODE_ENV !== 'test' })
+   const logPush = (message: string, extra?: object) => pushLog.warn(extra, message)
+   const shoppingNotifier = createShoppingNotifier({ push, delayMs: deps.shoppingBundleMs ?? SHOPPING_BUNDLE_MS, log: logPush })
+   const shopping = createShoppingService({ added: shoppingNotifier.added })
+   const guest = createGuestService({ appUrl: env.APP_URL })
+   const account = createAccountService({ households, sessions, avatarDir: env.AVATAR_UPLOAD_DIR })
 
    const appOrigin = new URL(env.APP_URL)
    const passkeys = createPasskeyService({
@@ -155,6 +165,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          guest,
          createSniffService(push),
          limiter(pushLimits.sniff, { perAccount: true }),
+         createTurnNotifier({ calendar, push, log: logPush }),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

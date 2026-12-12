@@ -4,7 +4,10 @@ import Header from './Header'
 import MainWrapper from './MainWrapper'
 import { useHousehold } from '@/features/households/householdsApi'
 import { useHouseholdRoom } from '@/features/realtime/useHouseholdRoom'
+import { useHouseholdFromUrl } from '@/features/households/useHouseholdFromUrl'
 import { useSyncTimezone } from '@/features/account/useSyncTimezone'
+import { useMe } from '@/features/auth/authApi'
+import { useKeepThisDeviceSubscribed } from '@/features/push/pushApi'
 import {
    Calendar,
    ChefHat,
@@ -88,6 +91,8 @@ const AppLayout = () => {
    // Live updates for the household on screen.
    useHouseholdRoom(useHousehold().id)
    useSyncTimezone()
+   useHouseholdFromUrl()
+   useKeepThisDeviceSubscribed(useMe().data?.id)
    return (
       <div className='flex min-h-dvh flex-col'>
          <Header navigationItems={navigationItems} />
