@@ -6,6 +6,8 @@ import pino from 'pino'
 import pinoHttp from 'pino-http'
 import { CHAT_BUNDLE_MS, SHOPPING_BUNDLE_MS } from './domain/notify'
 import { createBoardNotifier } from './push/boardNotifier'
+import { createMoneyNotifier } from './push/moneyNotifier'
+import { createMoneyService } from './money/moneyService'
 import { createChatNotifier } from './push/chatNotifier'
 import { createChatService } from './chat/chatService'
 import { createPinboardService } from './pinboard/pinboardService'
@@ -174,6 +176,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          createTurnNotifier({ calendar, push, log: logPush }),
          createPinboardService({ posted: createBoardNotifier({ push, log: logPush }).posted }),
          createChatService({ sent: createChatNotifier({ push, delayMs: deps.chatBundleMs ?? CHAT_BUNDLE_MS, log: logPush }).sent }),
+         createMoneyService({ added: createMoneyNotifier({ push, log: logPush }).added }),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

@@ -88,9 +88,9 @@ describe('notification settings', () => {
    it('every kind is on by default; any of them can be switched', async () => {
       const ada = await signedInUser(app, 'Ada')
       const api = as(ada.cookie)
-      expect((await api.get('/api/auth/me')).body.notifications).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, emailDigest: true })
+      expect((await api.get('/api/auth/me')).body.notifications).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, money: true, emailDigest: true })
       const res = await api.patch('/api/account/notifications', { shopping: false, emailDigest: false })
-      expect(res.body.notifications).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, emailDigest: false })
+      expect(res.body.notifications).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, money: true, emailDigest: false })
       expect((await api.patch('/api/account/notifications', {})).status).toBe(400)
       expect((await api.patch('/api/account/notifications', { weekly: true })).status).toBe(400)
    })

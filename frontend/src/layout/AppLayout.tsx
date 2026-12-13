@@ -18,6 +18,7 @@ import {
    Settings,
    ShoppingCartPlus,
    UserGroup,
+   Wallet,
 } from 'lucide-react'
 
 const navigationItems: NavigationItem[] = [
@@ -76,6 +77,14 @@ const navigationItems: NavigationItem[] = [
       Icon: MessagesSquare,
       subtitle: 'Notes, quick polls and the household chat',
       place: 'main',
+   },
+   {
+      label: 'Money',
+      href: '/money',
+      Icon: Wallet,
+      subtitle: 'Who paid what, and who’s even',
+      // In the household menu: a 7th header link hid the household name at 1024 px (measured 2026-12-13).
+      place: 'household',
    },
    {
       label: 'Settings',

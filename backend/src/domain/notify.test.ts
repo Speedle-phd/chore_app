@@ -3,8 +3,8 @@ import { boardMessage, chatMessage, dailyMessage, newlyOnTurn, notificationSetti
 
 describe('notification settings', () => {
    it('every kind is on until switched off', () => {
-      expect(notificationSettings(undefined)).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, emailDigest: true })
-      expect(notificationSettings({ shopping: false, daily: null })).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, emailDigest: true })
+      expect(notificationSettings(undefined)).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, money: true, emailDigest: true })
+      expect(notificationSettings({ shopping: false, daily: null })).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, money: true, emailDigest: true })
       expect(wants({ turns: false }, 'turns')).toBe(false)
       expect(wants(null, 'turns')).toBe(true)
    })

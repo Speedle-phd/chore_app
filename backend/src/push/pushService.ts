@@ -95,8 +95,9 @@ export function createPushService(deps: { sendPush: SendPush | null; publicKey: 
       },
 
       /**
-       * Sends to every device of these accounts. Gone subscriptions are deleted; a device that keeps
-       * failing is dropped after MAX_PUSH_FAILURES attempts in a row.
+       * Sends to every device of these accounts. Gone subscriptions are deleted; a device the push
+       * service keeps refusing is dropped after MAX_PUSH_FAILURES attempts in a row. "Unavailable"
+       * (network, timeout, 429, 5xx) changes nothing: an outage must not cost people their devices.
        */
       async deliver(userIds: Types.ObjectId[], message: PushMessage, options: { ttlSeconds: number; topic?: string }): Promise<DeliveryResult> {
          const send = deps.sendPush
@@ -106,15 +107,15 @@ export function createPushService(deps: { sendPush: SendPush | null; publicKey: 
             subscriptions.map(async (s): Promise<PushResult> => {
                const result = await send({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }, message, options)
                if (result === 'sent') await PushSubscription.updateOne({ _id: s._id }, { $set: { lastSuccessAt: new Date(), failures: 0 } })
-               else if (result === 'gone' || s.failures + 1 >= MAX_PUSH_FAILURES) await PushSubscription.deleteOne({ _id: s._id })
-               else await PushSubscription.updateOne({ _id: s._id }, { $inc: { failures: 1 } })
+               else if (result === 'gone' || (result === 'failed' && s.failures + 1 >= MAX_PUSH_FAILURES)) await PushSubscription.deleteOne({ _id: s._id })
+               else if (result === 'failed') await PushSubscription.updateOne({ _id: s._id }, { $inc: { failures: 1 } })
                return result
             }),
          )
          const count = (r: PushResult) => results.filter((x) => x === r).length
-         const removed = subscriptions.filter((s, i) => results[i] !== 'sent' && (results[i] === 'gone' || s.failures + 1 >= MAX_PUSH_FAILURES))
+         const removed = subscriptions.filter((s, i) => results[i] === 'gone' || (results[i] === 'failed' && s.failures + 1 >= MAX_PUSH_FAILURES))
          if (removed.length) await devicesChanged([...new Map(removed.map((s) => [s.userId.toString(), s.userId])).values()])
-         return { sent: count('sent'), expired: count('gone'), failed: count('failed') }
+         return { sent: count('sent'), expired: count('gone'), failed: count('failed') + count('unavailable') }
       },
    }
 }

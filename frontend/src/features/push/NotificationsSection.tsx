@@ -46,7 +46,7 @@ export function NotificationsSection() {
                               </span>
                               <span className='block text-xs text-muted-foreground'>
                                  Since {new Date(d.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-                                 {d.lastSuccessAt && ` · last notification ${new Date(d.lastSuccessAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                                 {d.lastSuccessAt && ` · last sent ${new Date(d.lastSuccessAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
                               </span>
                            </span>
                            <Button
@@ -80,6 +80,7 @@ export function NotificationsSection() {
                >
                   Send test notification
                </Button>
+               <NotArriving />
             </div>
          ) : null}
 
@@ -95,6 +96,27 @@ export function NotificationsSection() {
             <KindSwitch {...EMAIL_SWITCH} />
          </fieldset>
       </div>
+   )
+}
+
+/**
+ * Help when notifications are late or missing. "Last sent" only means the push service took it;
+ * the rest is up to the phone and its settings (see docs/plans/holidays-packing-pwa.md, Urgency).
+ */
+function NotArriving() {
+   return (
+      <details className='rounded-xl border bg-card'>
+         <summary className='cursor-pointer rounded-xl p-3 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50'>
+            Notifications late or not arriving?
+         </summary>
+         <ul className='list-disc space-y-1.5 px-3 pb-3 pl-8 text-sm text-muted-foreground'>
+            <li>Open Hearth once on that device: it checks its notification setup and repairs it.</li>
+            <li>“Last sent” means the notification left Hearth. If it never shows, check that notifications are allowed for Hearth (and for the browser) in the phone’s settings.</li>
+            <li>Android: in the battery settings, set Chrome (or the browser that installed Hearth) to “Unrestricted”, and take it off any “sleeping apps” list.</li>
+            <li>iPhone and iPad: open Hearth from its Home Screen icon, and check Focus and Scheduled Summary.</li>
+            <li>On a computer, notifications only arrive while Chrome or Edge is running.</li>
+         </ul>
+      </details>
    )
 }
 

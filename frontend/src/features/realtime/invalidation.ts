@@ -18,6 +18,8 @@ export function householdKeys(householdId: string, topics: HouseholdTopic[]): { 
       if (topic === 'packing') keys.push(['household', householdId, 'packing'])
       if (topic === 'rewards') keys.push(['household', householdId, 'rewards'])
       if (topic === 'pinboard') keys.push(['household', householdId, 'posts'])
+      // Entries, balances and settle-up suggestions.
+      if (topic === 'money') keys.push(['household', householdId, 'money'])
       // Messages and the unread count.
       if (topic === 'chat') keys.push(['household', householdId, 'chat'])
       // Guest page content and its links (Settings).

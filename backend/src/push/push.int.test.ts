@@ -109,6 +109,17 @@ describe('push devices (Account → Notifications)', () => {
       expect(await PushSubscription.exists({ endpoint: flaky.endpoint })).toBeNull()
    })
 
+   it('an outage (network, 429, 5xx) never costs a device, and doesn’t reset its count either', async () => {
+      const ada = await signedInUser(app, 'Ada')
+      const device = subscription()
+      await as(ada.cookie).post('/api/account/push/subscriptions', device)
+      answers.set(device.endpoint, 'failed')
+      await as(ada.cookie).post('/api/account/push/test')
+      answers.set(device.endpoint, 'unavailable')
+      for (let i = 0; i < 8; i++) expect((await as(ada.cookie).post('/api/account/push/test')).body).toEqual({ sent: 0, expired: 0, failed: 1 })
+      expect((await PushSubscription.findOne({ endpoint: device.endpoint }))?.failures).toBe(1)
+   })
+
    it('deleting the account deletes its devices and its morning-push days', async () => {
       const ada = await signedInUser(app, 'Ada')
       await as(ada.cookie).post('/api/account/push/subscriptions', subscription())

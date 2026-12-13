@@ -4,6 +4,13 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 
 /** Checks for a new deploy this often while the app stays open (installed apps rarely reload). */
 const CHECK_EVERY_MS = 60 * 60 * 1000
+/**
+ * Coming back to the app checks too (a suspended app's timers don't run), but not more often
+ * than this. App choice.
+ */
+const RESUME_CHECK_GAP_MS = 10 * 60 * 1000
+/** "Reload" that hasn't reloaded by then gets a hint. App choice. */
+const RELOAD_HINT_AFTER_MS = 15_000
 const TOAST_ID = 'app-update'
 
 /**
@@ -17,9 +24,16 @@ export function UpdatePrompt() {
    } = useRegisterSW({
       onRegisteredSW(_url, registration) {
          if (!registration) return
-         setInterval(() => {
-            if (navigator.onLine && !registration.installing) void registration.update()
-         }, CHECK_EVERY_MS)
+         let lastCheck = Date.now()
+         const check = () => {
+            if (!navigator.onLine || registration.installing) return
+            lastCheck = Date.now()
+            registration.update().catch((error: unknown) => console.warn('Checking for a new version failed', error))
+         }
+         setInterval(check, CHECK_EVERY_MS)
+         document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && Date.now() - lastCheck > RESUME_CHECK_GAP_MS) check()
+         })
       },
       onRegisterError(error) {
          console.error('Service worker registration failed', error)
@@ -31,11 +45,31 @@ export function UpdatePrompt() {
       toast('A new version of Hearth is ready.', {
          id: TOAST_ID,
          duration: Infinity,
-         action: { label: 'Reload', onClick: () => void applyNewestVersion(updateServiceWorker) },
+         action: {
+            label: 'Reload',
+            onClick: (event) => {
+               // Without this sonner removes the toast after the click, taking the "Updating…" toast (same id) with it.
+               event.preventDefault()
+               void reload(updateServiceWorker)
+            },
+         },
       })
    }, [needRefresh, updateServiceWorker])
 
    return null
+}
+
+/** The toast turns into a progress message while the newest version is fetched (or says why nothing happens). */
+async function reload(updateServiceWorker: (reloadPage: boolean) => Promise<void>) {
+   const failed = () => toast.error('The new version didn’t start. Close Hearth completely and open it again.', { id: TOAST_ID, duration: Infinity })
+   toast.loading('Updating Hearth…', { id: TOAST_ID, duration: Infinity })
+   // The page reloads before this fires when all goes well.
+   const hint = setTimeout(failed, RELOAD_HINT_AFTER_MS)
+   await applyNewestVersion(updateServiceWorker).catch((error: unknown) => {
+      console.warn('Starting the new version failed', error)
+      clearTimeout(hint)
+      failed()
+   })
 }
 
 /**

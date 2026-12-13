@@ -12,6 +12,7 @@ import { PackingList, PackingTemplate } from '../models/packingModels'
 import { Redemption, Reward } from '../models/rewardModels'
 import { Post } from '../models/postModel'
 import { ChatMessage } from '../models/chatMessageModel'
+import { Expense, MoneyPayment } from '../models/moneyModels'
 import { CalendarItem } from '../models/calendarItemModel'
 import { Invitation } from '../models/invitationModel'
 import { Membership, type MembershipType, type Role } from '../models/membershipModel'
@@ -153,6 +154,8 @@ export function createHouseholdService({ avatarDir, recipeDir }: { avatarDir: st
          await Reward.deleteMany({ householdId: me.householdId })
          await Post.deleteMany({ householdId: me.householdId })
          await ChatMessage.deleteMany({ householdId: me.householdId })
+         await Expense.deleteMany({ householdId: me.householdId })
+         await MoneyPayment.deleteMany({ householdId: me.householdId })
          for (const Model of [ShoppingItem, ShoppingList, ShoppingCategory, ItemMemory] as const) {
             await (Model as typeof ShoppingItem).deleteMany({ householdId: me.householdId })
          }

@@ -1,3 +1,5 @@
+import { createMoneyRoutes } from '../money/moneyRoutes'
+import type { MoneyService } from '../money/moneyService'
 import { Router, type Request, type RequestHandler } from 'express'
 import { createCalendarRoutes } from '../calendar/calendarRoutes'
 import { createStatsService } from '../calendar/statsService'
@@ -59,6 +61,7 @@ export function createHouseholdRoutes(
    turns: TurnNotifier,
    pinboard: PinboardService,
    chat: ChatService,
+   money: MoneyService,
 ) {
    const router = Router()
 
@@ -115,6 +118,7 @@ export function createHouseholdRoutes(
    one.use('/rewards', createRewardRoutes(createRewardService({ stats })))
    one.use('/posts', createPinboardRoutes(pinboard))
    one.use('/chat', createChatRoutes(chat))
+   one.use('/money', createMoneyRoutes(money))
    one.use('/guest', createHouseholdGuestRoutes(guest))
    one.use('/sniff', createSniffRoutes(sniff, sniffLimit))
 

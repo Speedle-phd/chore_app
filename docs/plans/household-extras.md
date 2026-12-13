@@ -19,7 +19,7 @@ Effort: **S** about one session, **M** two to three sessions, **L** more than th
 | 3 | Packing lists | S–M | ☑ | Q3.1 |
 | 4 | Pantry with best-before dates | M | ☐ | Q4.1–Q4.3 |
 | 5 | "What can I cook?" | S (needs 4) | ☐ | — |
-| 6 | Household money (Haushaltskasse) | M–L | ☐ | Q6.1–Q6.3 |
+| 6 | Household money (Haushaltskasse) | M–L | ☑ (all accounts, EUR, receipts, push; 2026-12-13) | → [household-money.md](household-money.md) |
 | 7 | Rewards for points | M | ☑ (approval per reward, points never expire) | Q7.1–Q7.2 |
 | 8 | Meter readings | S–M | ☐ | Q8.1 |
 | 9 | Contracts and deadlines | M | ☐ | Q9.1 |

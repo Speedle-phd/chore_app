@@ -51,6 +51,7 @@ const router = createBrowserRouter([
                { path: 'packing', lazy: page(() => import('./routes/Packing.tsx')) },
                { path: 'packing/:listId', lazy: page(() => import('./routes/PackingListPage.tsx')) },
                { path: 'board', lazy: page(() => import('./routes/Board.tsx')) },
+               { path: 'money', lazy: page(() => import('./routes/Money.tsx')) },
                { path: 'settings', lazy: page(() => import('./routes/Settings.tsx')) },
                { path: 'settings/guest', lazy: page(() => import('./routes/GuestEditor.tsx')) },
                { path: 'invitations', lazy: page(() => import('./routes/Invitations.tsx')) },

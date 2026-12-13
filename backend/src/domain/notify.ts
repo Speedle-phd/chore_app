@@ -1,11 +1,12 @@
 import { Temporal } from 'temporal-polyfill'
+import { formatEuro, MONEY_CATEGORY_LABELS, type MoneyCategory } from './money'
 
 /**
  * Push notifications beyond Anschnuffeln (PWA plan phase 6, as agreed 2026-12-11): which kinds
  * there are, what they say, and who gets them. Texts are English like the app (Anschnuffeln's
  * are German on purpose).
  */
-export const NOTIFICATION_KINDS = ['sniff', 'shopping', 'turns', 'daily', 'chat', 'board', 'emailDigest'] as const
+export const NOTIFICATION_KINDS = ['sniff', 'shopping', 'turns', 'daily', 'chat', 'board', 'money', 'emailDigest'] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 export type NotificationPrefs = { [K in NotificationKind]?: boolean | null | undefined }
 
@@ -57,6 +58,15 @@ export function chatMessage(input: { authors: string[]; latest: { from: string; 
 export function boardMessage(input: { from: string; kind: 'note' | 'poll'; text: string; householdName: string | null }) {
    const title = input.kind === 'poll' ? `${input.from} started a poll` : `${input.from} posted a note`
    return { title, body: [clip(input.text), input.householdName].filter(Boolean).join(' · ') }
+}
+
+/** "Ada added Groceries: 42,10 €" + "Your share 21,05 € · Weekly shop" (no share line when they only paid). */
+export function moneyMessage(input: { from: string; category: MoneyCategory; amountCents: number; shareCents: number; title: string; householdName: string | null }) {
+   const share = input.shareCents > 0 ? `Your share ${formatEuro(input.shareCents)}` : null
+   return {
+      title: `${input.from} added ${MONEY_CATEGORY_LABELS[input.category]}: ${formatEuro(input.amountCents)}`,
+      body: [share, clip(input.title), input.householdName].filter(Boolean).join(' · '),
+   }
 }
 
 /** Overdue occurrences this far back still count as "your turn" (like the agenda). */

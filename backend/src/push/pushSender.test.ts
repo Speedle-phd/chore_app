@@ -15,13 +15,19 @@ describe('push sender', () => {
       expect(send).toHaveBeenCalledWith(target, JSON.stringify(message), expect.objectContaining({ urgency: 'high', TTL: 3600, topic: 'daily' }))
    })
 
-   it('404/410 is gone, anything else failed', async () => {
+   it('404/410 is gone; another refusal failed; outages and server trouble unavailable', async () => {
       const log = vi.fn()
       const send = vi.spyOn(webpush, 'sendNotification')
       send.mockRejectedValueOnce(new WebPushError('gone', 410, {}, '', target.endpoint))
       expect(await createPushSender(vapid, log)(target, message, { ttlSeconds: 60 })).toBe('gone')
-      send.mockRejectedValueOnce(new WebPushError('busy', 503, {}, '', target.endpoint))
+      send.mockRejectedValueOnce(new WebPushError('wrong key', 403, {}, '', target.endpoint))
       expect(await createPushSender(vapid, log)(target, message, { ttlSeconds: 60 })).toBe('failed')
+      for (const status of [429, 500, 503]) {
+         send.mockRejectedValueOnce(new WebPushError('busy', status, {}, '', target.endpoint))
+         expect(await createPushSender(vapid, log)(target, message, { ttlSeconds: 60 })).toBe('unavailable')
+      }
+      send.mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND fcm.googleapis.com'))
+      expect(await createPushSender(vapid, log)(target, message, { ttlSeconds: 60 })).toBe('unavailable')
       expect(log).toHaveBeenCalledWith('push to fcm.googleapis.com failed: HTTP 503')
    })
 })
