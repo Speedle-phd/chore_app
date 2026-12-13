@@ -1,5 +1,5 @@
 # Production image: gunicorn, no test tools, runs as a non-root user.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
