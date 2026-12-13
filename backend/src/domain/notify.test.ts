@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { dailyMessage, newlyOnTurn, notificationSettings, shoppingMessage, turnMessage, wants } from './notify'
+import { boardMessage, chatMessage, dailyMessage, newlyOnTurn, notificationSettings, shoppingMessage, turnMessage, wants } from './notify'
 
 describe('notification settings', () => {
    it('every kind is on until switched off', () => {
-      expect(notificationSettings(undefined)).toEqual({ sniff: true, shopping: true, turns: true, daily: true, emailDigest: true })
-      expect(notificationSettings({ shopping: false, daily: null })).toEqual({ sniff: true, shopping: false, turns: true, daily: true, emailDigest: true })
+      expect(notificationSettings(undefined)).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, emailDigest: true })
+      expect(notificationSettings({ shopping: false, daily: null })).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, emailDigest: true })
       expect(wants({ turns: false }, 'turns')).toBe(false)
       expect(wants(null, 'turns')).toBe(true)
    })
@@ -83,5 +83,31 @@ describe('dailyMessage', () => {
          title: 'Coming up',
          body: 'In 7 days: Ben’s birthday',
       })
+   })
+})
+
+describe('chat message', () => {
+   it('one person: their name, the latest message and how many more', () => {
+      expect(chatMessage({ authors: ['Ada'], latest: { from: 'Ada', text: 'See you at 7' }, unread: 1, householdName: null })).toEqual({ title: 'Ada', body: 'See you at 7' })
+      expect(chatMessage({ authors: ['Ada'], latest: { from: 'Ada', text: 'See you at 7' }, unread: 3, householdName: null })).toEqual({ title: 'Ada', body: 'See you at 7 (+2 more)' })
+   })
+
+   it('several people: who wrote the latest one; the household when you are in several', () => {
+      expect(chatMessage({ authors: ['Ben', 'Ada'], latest: { from: 'Ben', text: 'Me too' }, unread: 2, householdName: 'Home' })).toEqual({ title: 'Ben, Ada', body: 'Ben: Me too (+1 more) · Home' })
+      expect(chatMessage({ authors: ['D', 'C', 'B', 'A'], latest: { from: 'D', text: 'x' }, unread: 4, householdName: null }).title).toBe('D, C, B +1')
+   })
+
+   it('long or multi-line text is shortened to one line', () => {
+      const body = chatMessage({ authors: ['Ada'], latest: { from: 'Ada', text: `Line one\n\nline two ${'a'.repeat(200)}` }, unread: 1, householdName: null }).body
+      expect(body.startsWith('Line one line two aaa')).toBe(true)
+      expect(body).toHaveLength(120)
+      expect(body.endsWith('…')).toBe(true)
+   })
+})
+
+describe('board message', () => {
+   it('a note shows its text, a poll its question', () => {
+      expect(boardMessage({ from: 'Ada', kind: 'note', text: 'Plumber comes Friday', householdName: null })).toEqual({ title: 'Ada posted a note', body: 'Plumber comes Friday' })
+      expect(boardMessage({ from: 'Ada', kind: 'poll', text: 'Pizza or pasta?', householdName: 'Home' })).toEqual({ title: 'Ada started a poll', body: 'Pizza or pasta? · Home' })
    })
 })

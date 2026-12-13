@@ -33,6 +33,7 @@ const app = createApp(env, {
    rateLimits: { login: 1000, email: 1000, token: 1000, search: 1000 },
    sendPush,
    shoppingBundleMs: BUNDLE_MS,
+   chatBundleMs: BUNDLE_MS,
 })
 
 beforeAll(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }))
@@ -46,6 +47,8 @@ const as = (cookie: string) => ({
    get: (url: string) => request(app).get(url).set('Cookie', cookie),
    post: (url: string, body: object = {}) => request(app).post(url).set(H).set('Cookie', cookie).send(body),
    patch: (url: string, body: object) => request(app).patch(url).set(H).set('Cookie', cookie).send(body),
+   put: (url: string, body: object) => request(app).put(url).set(H).set('Cookie', cookie).send(body),
+   form: (url: string, fields: Record<string, string>) => Object.entries(fields).reduce((r, [k, v]) => r.field(k, v), request(app).post(url).set(H).set('Cookie', cookie)),
    del: (url: string) => request(app).delete(url).set(H).set('Cookie', cookie),
 })
 
@@ -85,9 +88,9 @@ describe('notification settings', () => {
    it('every kind is on by default; any of them can be switched', async () => {
       const ada = await signedInUser(app, 'Ada')
       const api = as(ada.cookie)
-      expect((await api.get('/api/auth/me')).body.notifications).toEqual({ sniff: true, shopping: true, turns: true, daily: true, emailDigest: true })
+      expect((await api.get('/api/auth/me')).body.notifications).toEqual({ sniff: true, shopping: true, turns: true, daily: true, chat: true, board: true, emailDigest: true })
       const res = await api.patch('/api/account/notifications', { shopping: false, emailDigest: false })
-      expect(res.body.notifications).toEqual({ sniff: true, shopping: false, turns: true, daily: true, emailDigest: false })
+      expect(res.body.notifications).toEqual({ sniff: true, shopping: false, turns: true, daily: true, chat: true, board: true, emailDigest: false })
       expect((await api.patch('/api/account/notifications', {})).status).toBe(400)
       expect((await api.patch('/api/account/notifications', { weekly: true })).status).toBe(400)
    })
@@ -127,6 +130,135 @@ describe('shopping additions', () => {
       await ada.api.post(`${base}/shopping/lists/${list.id}/items`, { name: 'Coffee' })
       await vi.waitFor(() => expect(to(ben)).toHaveLength(1), { timeout: 5000 })
       expect(to(ben)[0]?.message.title).toBe('Ada added Coffee to Groceries')
+   })
+})
+
+/** The clock is faked and stands still: messages written "later" need a later time than joining. */
+const at = (minutes: number) => vi.setSystemTime(new Date(NOW.getTime() + minutes * 60_000))
+
+describe('chat messages', () => {
+   it('bundles new messages per household and leaves out who read them meanwhile', async () => {
+      const { base, ada, join, hid } = await home()
+      const ben = await join('Ben')
+      const cleo = await join('Cleo')
+      const dan = await join('Dan')
+      await dan.api.patch('/api/account/notifications', { chat: false })
+      at(1)
+      await ada.api.post(`${base}/chat/messages`, { text: 'See you at 7' })
+      at(2)
+      const last = (await ada.api.post(`${base}/chat/messages`, { text: 'Bring bread' })).body as { id: string }
+      expect(sent).toHaveLength(0) // not before the bundle ends
+      // Cleo has the chat open and reads both.
+      expect((await cleo.api.post(`${base}/chat/read`, { upTo: last.id })).status).toBe(200)
+
+      await vi.waitFor(() => expect(to(ben)).toHaveLength(1), { timeout: 5000 })
+      expect(to(ben)[0]?.message).toMatchObject({ title: 'Ada', body: 'Bring bread (+1 more)', url: `/board?tab=chat&household=${hid}`, tag: `chat-${hid}` })
+      expect(to(ben)[0]?.options).toMatchObject({ topic: `chat-${hid}`, ttlSeconds: 12 * 60 * 60 })
+      expect(to(ada)).toHaveLength(0) // never about your own messages
+      expect(to(cleo)).toHaveLength(0) // read in the app meanwhile
+      expect(to(dan)).toHaveLength(0) // switched off
+      expect(await nothingFor(BUNDLE_MS)).toBe(1)
+   })
+
+   it('several writers; the next bundle counts everything still unread', async () => {
+      const { base, ada, join } = await home()
+      const ben = await join('Ben')
+      const cleo = await join('Cleo')
+      at(1)
+      await ada.api.post(`${base}/chat/messages`, { text: 'Dinner?' })
+      at(2)
+      await ben.api.post(`${base}/chat/messages`, { text: 'Yes please' })
+      await vi.waitFor(() => expect(to(cleo)).toHaveLength(1), { timeout: 5000 })
+      expect(to(cleo)[0]?.message).toMatchObject({ title: 'Ben, Ada', body: 'Ben: Yes please (+1 more)' })
+      // Ada wrote before Ben: she hears about his answer only.
+      await vi.waitFor(() => expect(to(ada)).toHaveLength(1), { timeout: 5000 })
+      expect(to(ada)[0]?.message).toMatchObject({ title: 'Ben', body: 'Yes please' })
+      await settled()
+      sent.length = 0
+
+      at(3)
+      await ada.api.post(`${base}/chat/messages`, { text: 'At 7 then' })
+      await vi.waitFor(() => expect(to(cleo)).toHaveLength(1), { timeout: 5000 })
+      // Cleo still hasn't read anything: this one plus the two before.
+      expect(to(cleo)[0]?.message).toMatchObject({ title: 'Ada', body: 'At 7 then (+2 more)' })
+   })
+
+   it('a message removed before the bundle ends isn’t announced', async () => {
+      const { base, ada, join } = await home()
+      await join('Ben')
+      at(1)
+      const oops = (await ada.api.post(`${base}/chat/messages`, { text: 'wrong chat' })).body as { id: string }
+      expect((await ada.api.del(`${base}/chat/messages/${oops.id}`)).status).toBe(200)
+      expect(await nothingFor(BUNDLE_MS * 1.5)).toBe(0)
+   })
+})
+
+describe('chat and board: who hears nothing', () => {
+   it('another household hears nothing; a profile in the household doesn’t get in the way', async () => {
+      const { base, ada, join } = await home()
+      const ben = await join('Ben')
+      expect((await ada.api.form(`${base}/profiles`, { fname: 'Mia', lname: 'Kid' })).status).toBe(201)
+      const zoe = (await home()).ada // her own household, with a device
+      at(1)
+      await ada.api.post(`${base}/chat/messages`, { text: 'Hello home' })
+      await ada.api.post(`${base}/posts`, { kind: 'note', text: 'Bins on Monday' })
+      await vi.waitFor(() => expect(to(ben)).toHaveLength(2), { timeout: 5000 })
+      expect(to(ben).map((s) => s.message.title).sort()).toEqual(['Ada', 'Ada posted a note'])
+      await settled()
+      expect(to(zoe)).toHaveLength(0)
+   })
+
+   it('votes and closing a poll don’t notify', async () => {
+      const { base, ada, join } = await home()
+      const ben = await join('Ben')
+      const poll = (await ada.api.post(`${base}/posts`, { kind: 'poll', text: 'Pizza or pasta?', options: ['Pizza', 'Pasta'] })).body as { id: string; poll: { options: { id: string }[] } }
+      await vi.waitFor(() => expect(to(ben)).toHaveLength(1), { timeout: 5000 })
+      sent.length = 0
+      expect((await ben.api.put(`${base}/posts/${poll.id}/vote`, { optionIds: [poll.poll.options[0]?.id] })).status).toBe(200)
+      expect((await ada.api.post(`${base}/posts/${poll.id}/close`)).status).toBe(200)
+      expect(await nothingFor(300)).toBe(0)
+   })
+
+   it('someone who leaves during a chat bundle hears nothing; a deleted household sends nothing', async () => {
+      const { base, ada, join } = await home()
+      const ben = await join('Ben')
+      const cleo = await join('Cleo')
+      at(1)
+      await ada.api.post(`${base}/chat/messages`, { text: 'Who took my charger?' })
+      expect((await ben.api.post(`${base}/leave`)).status).toBe(204)
+      await vi.waitFor(() => expect(to(cleo)).toHaveLength(1), { timeout: 5000 })
+      expect(to(ben)).toHaveLength(0)
+
+      sent.length = 0
+      const other = await home()
+      const dan = await other.join('Dan')
+      at(2)
+      await other.ada.api.post(`${other.base}/chat/messages`, { text: 'Moving out' })
+      expect((await other.ada.api.del(other.base)).status).toBe(204)
+      expect(await nothingFor(BUNDLE_MS * 1.5)).toBe(0)
+      expect(to(dan)).toHaveLength(0)
+   })
+})
+
+describe('board notes and polls', () => {
+   it('a new note goes to everyone else at once', async () => {
+      const { base, ada, join, hid } = await home()
+      const ben = await join('Ben')
+      const cleo = await join('Cleo')
+      await cleo.api.patch('/api/account/notifications', { board: false })
+      const post = (await ada.api.post(`${base}/posts`, { kind: 'note', text: 'Plumber comes Friday' })).body as { id: string }
+      await vi.waitFor(() => expect(to(ben)).toHaveLength(1), { timeout: 5000 })
+      expect(to(ben)[0]?.message).toEqual({ title: 'Ada posted a note', body: 'Plumber comes Friday', url: `/board?household=${hid}`, tag: `post-${post.id}` })
+      expect(to(ben)[0]?.options.ttlSeconds).toBe(24 * 60 * 60)
+      expect(await nothingFor(300)).toBe(1) // not Ada, not Cleo (switched off)
+   })
+
+   it('a new poll shows its question', async () => {
+      const { base, ada, join } = await home()
+      const ben = await join('Ben')
+      expect((await ada.api.post(`${base}/posts`, { kind: 'poll', text: 'Pizza or pasta?', options: ['Pizza', 'Pasta'] })).status).toBe(201)
+      await vi.waitFor(() => expect(to(ben)).toHaveLength(1), { timeout: 5000 })
+      expect(to(ben)[0]?.message).toMatchObject({ title: 'Ada started a poll', body: 'Pizza or pasta?' })
    })
 })
 

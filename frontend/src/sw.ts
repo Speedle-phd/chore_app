@@ -47,8 +47,10 @@ self.addEventListener('push', (event) => {
          // Android's status bar icon: only the alpha channel counts, so an opaque icon is a white square.
          badge: '/badge-96x96.png',
          tag: message.tag,
+         // Chat: a newer bundle replaces the unread one and should still alert (Chromium; others ignore it).
+         renotify: message.renotify,
          data: { url: message.url },
-      }),
+      } as NotificationOptions & { renotify: boolean }),
    )
 })
 

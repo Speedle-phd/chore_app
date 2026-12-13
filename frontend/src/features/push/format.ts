@@ -1,10 +1,12 @@
 /** Server: backend/src/domain/notify.ts `NOTIFICATION_KINDS`. */
-export type NotificationKind = 'sniff' | 'shopping' | 'turns' | 'daily' | 'emailDigest'
+export type NotificationKind = 'sniff' | 'shopping' | 'turns' | 'daily' | 'chat' | 'board' | 'emailDigest'
 
 /** The switches on Account → Notifications, in this order; `emailDigest` is by e-mail, the rest push. */
 export const NOTIFICATION_SWITCHES: { kind: NotificationKind; label: string; description: string }[] = [
    { kind: 'turns', label: 'Your turn', description: 'When a chore becomes yours: a new one, someone adds you, or taking turns comes round to you.' },
    { kind: 'shopping', label: 'Shopping lists', description: 'When someone adds things to a list: one notification per person and list, two minutes after they start.' },
+   { kind: 'chat', label: 'Chat', description: 'New messages in the household chat, about a minute after they start; nothing for what you’ve already read.' },
+   { kind: 'board', label: 'Board', description: 'When someone posts a note or starts a poll on the board.' },
    { kind: 'daily', label: 'Morning summary', description: 'Around 8:00: your chores for today, overdue ones and today’s reminders. Nothing due, no notification.' },
    { kind: 'sniff', label: 'Anschnuffeln', description: 'People in your households can send you a playful nudge (Board → Anschnuffeln).' },
 ]

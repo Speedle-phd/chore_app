@@ -1,8 +1,11 @@
 import webpush, { WebPushError } from 'web-push'
 import type { Env } from '../config/env'
 
-/** What the service worker shows (`src/sw.ts` on the client): small, encrypted end to end by Web Push. */
-export type PushMessage = { title: string; body: string; url: string; tag: string }
+/**
+ * What the service worker shows (`src/sw.ts` on the client): small, encrypted end to end by Web Push.
+ * `renotify`: alert again when it replaces a notification with the same tag (silent otherwise).
+ */
+export type PushMessage = { title: string; body: string; url: string; tag: string; renotify?: boolean }
 export type PushTarget = { endpoint: string; keys: { p256dh: string; auth: string } }
 /** `gone`: the push service says the subscription no longer exists (404/410), so it's deleted. */
 export type PushResult = 'sent' | 'gone' | 'failed'

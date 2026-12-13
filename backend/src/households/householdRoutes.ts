@@ -21,9 +21,9 @@ import { createPackingRoutes } from '../packing/packingRoutes'
 import type { PackingService } from '../packing/packingService'
 import { createRewardRoutes } from '../rewards/rewardRoutes'
 import { createPinboardRoutes } from '../pinboard/pinboardRoutes'
-import { createPinboardService } from '../pinboard/pinboardService'
+import type { PinboardService } from '../pinboard/pinboardService'
 import { createChatRoutes } from '../chat/chatRoutes'
-import { createChatService } from '../chat/chatService'
+import type { ChatService } from '../chat/chatService'
 import { createRewardService } from '../rewards/rewardService'
 import { UnauthorizedError } from '../errors'
 import upload from '../middleware/avatarUpload'
@@ -57,6 +57,8 @@ export function createHouseholdRoutes(
    sniff: SniffService,
    sniffLimit: RequestHandler,
    turns: TurnNotifier,
+   pinboard: PinboardService,
+   chat: ChatService,
 ) {
    const router = Router()
 
@@ -111,8 +113,8 @@ export function createHouseholdRoutes(
    one.use('/recipes', createRecipeRoutes(recipes, importLimit))
    one.use('/packing', createPackingRoutes(packing))
    one.use('/rewards', createRewardRoutes(createRewardService({ stats })))
-   one.use('/posts', createPinboardRoutes(createPinboardService()))
-   one.use('/chat', createChatRoutes(createChatService()))
+   one.use('/posts', createPinboardRoutes(pinboard))
+   one.use('/chat', createChatRoutes(chat))
    one.use('/guest', createHouseholdGuestRoutes(guest))
    one.use('/sniff', createSniffRoutes(sniff, sniffLimit))
 

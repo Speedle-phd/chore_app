@@ -35,6 +35,8 @@ const userSchema = new Schema(
                shopping: { type: Boolean, default: true },
                turns: { type: Boolean, default: true },
                daily: { type: Boolean, default: true },
+               chat: { type: Boolean, default: true },
+               board: { type: Boolean, default: true },
                emailDigest: { type: Boolean, default: true },
             },
             { _id: false },

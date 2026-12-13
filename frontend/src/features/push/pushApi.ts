@@ -190,7 +190,13 @@ async function repairThisDevice(queryClient: QueryClient, userId: string, public
       setResentEndpoint(subscription.endpoint)
       return true
    }
-   if (step === 'renew') await subscription?.unsubscribe()
+   if (step === 'renew' && subscription) {
+      // Its server entry goes too, or each replacement would leave a dead device behind (and push
+      // out real ones beyond MAX_PUSH_DEVICES).
+      const old = devices.find((d) => d.endpoint === subscription.endpoint)
+      if (old) await api.delete(`/account/push/subscriptions/${old.id}`)
+      await subscription.unsubscribe()
+   }
    const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
    await api.post<PushDevice>('/account/push/subscriptions', fresh.toJSON())
    setResentEndpoint(null)

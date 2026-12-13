@@ -1,7 +1,7 @@
 // Reading a push in the service worker (src/sw.ts). Pure, so it's tested without a worker.
 
 /** What the server sends (backend/src/push/pushSender.ts `PushMessage`). */
-export type PushMessage = { title: string; body: string; url: string; tag: string }
+export type PushMessage = { title: string; body: string; url: string; tag: string; renotify: boolean }
 
 /** What the worker sees of `PushEvent.data`. */
 type PushData = { json(): unknown; text(): string }
@@ -31,5 +31,5 @@ export function readPushMessage(data: PushData | null, origin: string): PushMess
       raw = { body: data?.text() }
    }
    const m = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
-   return { title: text(m.title, 'Hearth'), body: text(m.body, ''), url: appPath(m.url, origin), tag: text(m.tag, 'hearth') }
+   return { title: text(m.title, 'Hearth'), body: text(m.body, ''), url: appPath(m.url, origin), tag: text(m.tag, 'hearth'), renotify: m.renotify === true }
 }

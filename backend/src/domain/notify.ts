@@ -5,7 +5,7 @@ import { Temporal } from 'temporal-polyfill'
  * there are, what they say, and who gets them. Texts are English like the app (Anschnuffeln's
  * are German on purpose).
  */
-export const NOTIFICATION_KINDS = ['sniff', 'shopping', 'turns', 'daily', 'emailDigest'] as const
+export const NOTIFICATION_KINDS = ['sniff', 'shopping', 'turns', 'daily', 'chat', 'board', 'emailDigest'] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 export type NotificationPrefs = { [K in NotificationKind]?: boolean | null | undefined }
 
@@ -29,6 +29,34 @@ export function shoppingMessage(input: { from: string; listName: string; names: 
    const what = names.length === 1 ? names[0] : `${names.length} items`
    const body = [names.length > 1 ? someOf(names) : null, householdName].filter(Boolean).join(' · ')
    return { title: `${from} added ${what} to ${listName}`, body }
+}
+
+/** The first new chat message starts a bundle; it's sent this much later (user decision 2026-12-13: about a minute). */
+export const CHAT_BUNDLE_MS = 60_000
+
+/** Longest piece of a message or note shown in a notification. App choice. */
+const CLIP = 120
+
+const clip = (text: string) => {
+   const flat = text.replace(/\s+/g, ' ').trim()
+   return flat.length > CLIP ? `${flat.slice(0, CLIP - 1).trimEnd()}…` : flat
+}
+
+/**
+ * Chat messages someone hasn't read: "Ada" + "See you at 7 (+2 more)"; from several people
+ * "Ada, Ben" + "Ada: See you at 7 (+2 more)". `authors` newest first; `unread` counts all of
+ * their unread messages, the latest included.
+ */
+export function chatMessage(input: { authors: string[]; latest: { from: string; text: string }; unread: number; householdName: string | null }) {
+   const { authors, latest, unread, householdName } = input
+   const text = `${authors.length > 1 ? `${latest.from}: ` : ''}${clip(latest.text)}${unread > 1 ? ` (+${unread - 1} more)` : ''}`
+   return { title: someOf(authors), body: [text, householdName].filter(Boolean).join(' · ') }
+}
+
+/** "Ada posted a note" + the note / "Ada started a poll" + the question. */
+export function boardMessage(input: { from: string; kind: 'note' | 'poll'; text: string; householdName: string | null }) {
+   const title = input.kind === 'poll' ? `${input.from} started a poll` : `${input.from} posted a note`
+   return { title, body: [clip(input.text), input.householdName].filter(Boolean).join(' · ') }
 }
 
 /** Overdue occurrences this far back still count as "your turn" (like the agenda). */

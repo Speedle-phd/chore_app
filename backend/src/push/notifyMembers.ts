@@ -6,6 +6,23 @@ import type { PushMessage } from './pushSender'
 import type { DeliveryResult, PushService } from './pushService'
 
 /**
+ * Of these accounts, who wants this kind of notification, and who is in several households (their
+ * texts name the household).
+ */
+export async function wantingAccounts(userIds: Types.ObjectId[], kind: NotificationKind) {
+   if (!userIds.length) return []
+   const users = await User.find({ _id: { $in: userIds } }).select('notifications').lean()
+   const wanting = users.filter((u) => wants(u.notifications, kind)).map((u) => u._id)
+   if (!wanting.length) return []
+   const memberships = await Membership.aggregate<{ _id: Types.ObjectId; count: number }>([
+      { $match: { userId: { $in: wanting } } },
+      { $group: { _id: '$userId', count: { $sum: 1 } } },
+   ])
+   const several = new Set(memberships.filter((m) => m.count > 1).map((m) => m._id.toString()))
+   return wanting.map((userId) => ({ userId, several: several.has(userId.toString()) }))
+}
+
+/**
  * Sends one kind of notification to these accounts, leaving out whoever switched that kind off.
  * People in several households get the household's name in the text (`message(name)`), the
  * others `message(null)`.
@@ -22,18 +39,11 @@ export async function notifyAccounts(
    },
 ): Promise<DeliveryResult> {
    const none = { sent: 0, expired: 0, failed: 0 }
-   if (!push.configured || !input.userIds.length) return none
-   const users = await User.find({ _id: { $in: input.userIds } }).select('notifications').lean()
-   const wanting = users.filter((u) => wants(u.notifications, input.kind)).map((u) => u._id)
-   if (!wanting.length) return none
-   const memberships = await Membership.aggregate<{ _id: Types.ObjectId; count: number }>([
-      { $match: { userId: { $in: wanting } } },
-      { $group: { _id: '$userId', count: { $sum: 1 } } },
-   ])
-   const several = new Set(memberships.filter((m) => m.count > 1).map((m) => m._id.toString()))
+   if (!push.configured) return none
+   const wanting = await wantingAccounts(input.userIds, input.kind)
    const groups = [
-      { userIds: wanting.filter((id) => several.has(id.toString())), householdName: input.householdName },
-      { userIds: wanting.filter((id) => !several.has(id.toString())), householdName: null },
+      { userIds: wanting.filter((a) => a.several).map((a) => a.userId), householdName: input.householdName },
+      { userIds: wanting.filter((a) => !a.several).map((a) => a.userId), householdName: null },
    ]
    const total = { ...none }
    for (const group of groups) {

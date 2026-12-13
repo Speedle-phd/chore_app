@@ -4,6 +4,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '.
 import { canDeleteShared, canVoteFor } from '../households/permissions'
 import { Membership, type MembershipType } from '../models/membershipModel'
 import { Post } from '../models/postModel'
+import type { BoardNotifier } from '../push/boardNotifier'
 import { realtime } from '../socket/realtime'
 import type { PostInput } from './pinboardSchemas'
 import { postView } from './pinboardViews'
@@ -15,7 +16,7 @@ const MAX_UNREAD = 100
 
 const notExpired = (now: Date) => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] })
 
-export function createPinboardService() {
+export function createPinboardService(deps: { posted?: BoardNotifier['posted'] } = {}) {
    const changed = (me: MembershipType) => realtime.householdChanged(me.householdId, 'pinboard')
    const isAuthor = (me: MembershipType, post: { authorId: Types.ObjectId }) => post.authorId.equals(me._id)
 
@@ -77,6 +78,7 @@ export function createPinboardService() {
          // Your own post counts as seen.
          await Membership.updateOne({ _id: me._id }, { $set: { postsReadAt: post.createdAt } })
          changed(me)
+         deps.posted?.(me, { _id: post._id, kind: input.kind, text: post.text })
          return postView(post, now, me._id.toString())
       },
 

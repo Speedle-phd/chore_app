@@ -4,7 +4,11 @@ import helmet from 'helmet'
 import mongoose from 'mongoose'
 import pino from 'pino'
 import pinoHttp from 'pino-http'
-import { SHOPPING_BUNDLE_MS } from './domain/notify'
+import { CHAT_BUNDLE_MS, SHOPPING_BUNDLE_MS } from './domain/notify'
+import { createBoardNotifier } from './push/boardNotifier'
+import { createChatNotifier } from './push/chatNotifier'
+import { createChatService } from './chat/chatService'
+import { createPinboardService } from './pinboard/pinboardService'
 import { createShoppingNotifier } from './push/shoppingNotifier'
 import { createTurnNotifier } from './push/turnNotifier'
 import type { Env } from './config/env'
@@ -79,6 +83,8 @@ export type AppDeps = {
    pushRateLimits?: typeof PUSH_RATE_LIMITS
    /** Tests only: a short shopping bundle instead of 2 minutes. */
    shoppingBundleMs?: number
+   /** Tests only: a short chat bundle instead of a minute. */
+   chatBundleMs?: number
 }
 
 /** Builds the HTTP app without starting a server or connecting to MongoDB (testable). */
@@ -166,6 +172,8 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          createSniffService(push),
          limiter(pushLimits.sniff, { perAccount: true }),
          createTurnNotifier({ calendar, push, log: logPush }),
+         createPinboardService({ posted: createBoardNotifier({ push, log: logPush }).posted }),
+         createChatService({ sent: createChatNotifier({ push, delayMs: deps.chatBundleMs ?? CHAT_BUNDLE_MS, log: logPush }).sent }),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

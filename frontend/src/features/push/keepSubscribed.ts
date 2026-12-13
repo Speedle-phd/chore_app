@@ -52,7 +52,8 @@ export function repairStep(state: {
    wantedFor: string | null
    resent: string | null
    me: string
-   subscription: { endpoint: string; keyMatches: boolean } | null
+   /** `keyMatches` null: the browser doesn't say which server key it was made with. */
+   subscription: { endpoint: string; keyMatches: boolean | null } | null
    serverEndpoints: string[]
 }): RepairStep {
    const { permission, subscription, serverEndpoints } = state
@@ -60,16 +61,17 @@ export function repairStep(state: {
    if (state.wantedFor === null) return subscription && serverEndpoints.includes(subscription.endpoint) ? 'adopt' : 'none'
    if (state.wantedFor !== state.me) return 'none'
    if (!subscription) return 'subscribe'
-   if (!subscription.keyMatches) return 'renew'
+   // An unknown key isn't a reason to replace it: that would repeat on every start.
+   if (subscription.keyMatches === false) return 'renew'
    if (serverEndpoints.includes(subscription.endpoint)) return 'none'
    // App choice: a device removed from another device's list comes back when it opens Hearth
    // again; turning it off on the device itself is what stops it.
    return state.resent === subscription.endpoint ? 'renew' : 'send'
 }
 
-/** Was the subscription made with this server key? */
-export function sameKey(subscriptionKey: ArrayBuffer | null | undefined, serverKey: Uint8Array) {
-   if (!subscriptionKey) return false
+/** Was the subscription made with this server key? null = the browser doesn't say. */
+export function sameKey(subscriptionKey: ArrayBuffer | null | undefined, serverKey: Uint8Array): boolean | null {
+   if (!subscriptionKey) return null
    const a = new Uint8Array(subscriptionKey)
    return a.length === serverKey.length && a.every((byte, i) => byte === serverKey[i])
 }

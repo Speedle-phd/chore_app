@@ -4,6 +4,7 @@ import { ConflictError, ForbiddenError, NotFoundError } from '../errors'
 import { canDeleteShared } from '../households/permissions'
 import { ChatMessage } from '../models/chatMessageModel'
 import { Membership, type MembershipType } from '../models/membershipModel'
+import type { ChatNotifier } from '../push/chatNotifier'
 import { realtime } from '../socket/realtime'
 import { messageView } from './chatViews'
 
@@ -15,7 +16,7 @@ const MAX_UNREAD = 100
  * kept; authors edit and delete their own, owners/admins can remove any. Only accounts chat:
  * requests always come from a signed-in member, profiles have no login.
  */
-export function createChatService() {
+export function createChatService(deps: { sent?: ChatNotifier['sent'] } = {}) {
    const changed = (me: MembershipType) => realtime.householdChanged(me.householdId, 'chat')
 
    async function findMessage(me: MembershipType, id: string) {
@@ -53,6 +54,7 @@ export function createChatService() {
          // Your own message counts as read.
          await Membership.updateOne({ _id: me._id }, { $set: { chatReadAt: message.createdAt } })
          changed(me)
+         deps.sent?.(me, message.createdAt)
          return messageView(message)
       },
 
