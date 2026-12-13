@@ -6,13 +6,13 @@ import { deleteAvatar, saveAvatar } from '../media/avatars'
 import { Household } from '../models/householdModel'
 import { IcalFeed } from '../models/icalFeedModel'
 import { Recipe } from '../models/recipeModel'
-import { deleteImage, RECIPE_IMAGES } from '../media/images'
+import { deleteImage, RECEIPT_IMAGES, RECIPE_IMAGES } from '../media/images'
 import { ItemMemory, ShoppingCategory, ShoppingItem, ShoppingList } from '../models/shoppingModels'
 import { PackingList, PackingTemplate } from '../models/packingModels'
 import { Redemption, Reward } from '../models/rewardModels'
 import { Post } from '../models/postModel'
 import { ChatMessage } from '../models/chatMessageModel'
-import { Expense, MoneyPayment } from '../models/moneyModels'
+import { Expense, MoneyPayment, RecurringExpense } from '../models/moneyModels'
 import { CalendarItem } from '../models/calendarItemModel'
 import { Invitation } from '../models/invitationModel'
 import { Membership, type MembershipType, type Role } from '../models/membershipModel'
@@ -27,7 +27,7 @@ import { canChangeRoles, canDeleteHousehold, canManage, canRemove } from './perm
 type ProfileInput = { fname: string; lname: string; birthday?: string | null | undefined }
 
 /** The caller's own membership (from requireMembership) is passed in as `me`. */
-export function createHouseholdService({ avatarDir, recipeDir }: { avatarDir: string; recipeDir: string }) {
+export function createHouseholdService({ avatarDir, recipeDir, receiptDir }: { avatarDir: string; recipeDir: string; receiptDir: string }) {
    async function findTarget(householdId: Types.ObjectId, memberId: string) {
       const target = isValidObjectId(memberId)
          ? await Membership.findOne({ _id: memberId, householdId })
@@ -45,6 +45,13 @@ export function createHouseholdService({ avatarDir, recipeDir }: { avatarDir: st
       await Reminder.deleteMany({ $or: [{ membershipId: target._id }, { 'target.memberId': target._id }] })
       // Their calendar link stops working.
       await IcalFeed.deleteMany({ membershipId: target._id })
+      // Recurring expenses they pay or share in end (otherwise they'd keep owing or being owed every month);
+      // they stay listed as ended, and expenses already added stay.
+      const ended = await RecurringExpense.updateMany(
+         { householdId: target.householdId, nextDue: { $ne: null }, $or: [{ payerId: target._id }, { 'split.people.memberId': target._id }] },
+         { $set: { nextIndex: null, nextDue: null } },
+      )
+      if (ended.modifiedCount) realtime.householdChanged(target.householdId, 'money')
       if (target.profile?.avatarUrl) await deleteAvatar(target.profile.avatarUrl, avatarDir)
       if (target.userId) {
          await User.updateOne(
@@ -154,8 +161,11 @@ export function createHouseholdService({ avatarDir, recipeDir }: { avatarDir: st
          await Reward.deleteMany({ householdId: me.householdId })
          await Post.deleteMany({ householdId: me.householdId })
          await ChatMessage.deleteMany({ householdId: me.householdId })
+         const receipts = await Expense.find({ householdId: me.householdId, receiptFile: { $ne: null } }).select('receiptFile').lean()
+         for (const e of receipts) await deleteImage(e.receiptFile, receiptDir, RECEIPT_IMAGES)
          await Expense.deleteMany({ householdId: me.householdId })
          await MoneyPayment.deleteMany({ householdId: me.householdId })
+         await RecurringExpense.deleteMany({ householdId: me.householdId })
          for (const Model of [ShoppingItem, ShoppingList, ShoppingCategory, ItemMemory] as const) {
             await (Model as typeof ShoppingItem).deleteMany({ householdId: me.householdId })
          }

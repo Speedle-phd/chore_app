@@ -1,18 +1,27 @@
+import { mkdtempSync } from 'node:fs'
+import { readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { Types } from 'mongoose'
+import sharp from 'sharp'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
 import { loadEnv } from '../config/env'
 import { Membership, type Role } from '../models/membershipModel'
-import { Expense, MoneyPayment } from '../models/moneyModels'
+import { Expense, MoneyPayment, RecurringExpense } from '../models/moneyModels'
+import { User } from '../models/userModel'
 import type { PushMessage, PushTarget } from '../push/pushSender'
 import { realtime } from '../socket/realtime'
+import { addDueExpenses, runRecurringExpenses } from './recurringJob'
 import { useTestDatabase } from '../test/db'
 import { signedInUser } from '../test/users'
 
 useTestDatabase()
 
 const NOW = new Date('2026-12-13T10:00:00Z')
-const env = loadEnv({ NODE_ENV: 'test', MONGODB_URI: 'set-by-useTestDatabase', MAILER_KEY: 'k'.repeat(32), AVATAR_UPLOAD_DIR: 'unused' })
+const receiptDir = mkdtempSync(path.join(os.tmpdir(), 'receipts-'))
+const env = loadEnv({ NODE_ENV: 'test', MONGODB_URI: 'set-by-useTestDatabase', MAILER_KEY: 'k'.repeat(32), AVATAR_UPLOAD_DIR: 'unused', RECEIPT_UPLOAD_DIR: receiptDir })
 const H = { 'X-Requested-With': 'fetch' }
 
 /** A fake push service: who got what. */
@@ -33,7 +42,10 @@ beforeAll(() => {
    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
    notices = vi.spyOn(realtime, 'householdChanged')
 })
-afterAll(() => vi.useRealTimers())
+afterAll(async () => {
+   vi.useRealTimers()
+   await rm(receiptDir, { recursive: true, force: true })
+})
 afterEach(() => {
    sent.length = 0
    notices.mockClear()
@@ -41,6 +53,7 @@ afterEach(() => {
 const notified = (hid: string) => notices.mock.calls.some((call: unknown[]) => String(call[0]) === hid && call[1] === 'money')
 
 const as = (cookie: string) => ({
+   cookie,
    get: (url: string) => request(app).get(url).set('Cookie', cookie),
    post: (url: string, body: object = {}) => request(app).post(url).set(H).set('Cookie', cookie).send(body),
    put: (url: string, body: object) => request(app).put(url).set(H).set('Cookie', cookie).send(body),
@@ -82,6 +95,21 @@ const settled = async () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
    }
 }
+
+/** "Netflix, monthly" paid by `who` for themselves; `schedule` overrides parts of the schedule. */
+const recurringBody = (who: Person, schedule: Partial<Record<string, unknown>> = {}, body: Partial<Record<string, unknown>> = {}) => ({
+   title: 'Netflix',
+   amountCents: 1799,
+   category: 'leisure',
+   payerId: who.mid,
+   split: { mode: 'equal', people: [{ memberId: who.mid }] },
+   schedule: { unit: 'month', interval: 1, startDate: '2026-12-13', endDate: null, ...schedule },
+   ...body,
+})
+/** Dates of the expenses a recurring entry has added so far. */
+const addedDates = async (recurringId: string) => (await Expense.find({ recurringId }).sort({ date: 1 }).lean()).map((e) => e.date)
+/** A worker run at `iso` (real time is faked to NOW for the API). */
+const runAt = (iso: string) => runRecurringExpenses({ now: new Date(iso) })
 
 describe('expenses and balances', () => {
    it('records an expense with its worked-out shares; balances and settle-up follow; live update', async () => {
@@ -240,9 +268,11 @@ describe('who may change entries', () => {
       const ben = await join('Ben')
       await expense(ada, { split: equal(ada, ben) })
       expect((await ada.post(`${money}/payments`, { fromId: ben.mid, toId: ada.mid, amountCents: 100, date: '2026-12-13' })).status).toBe(201)
+      expect((await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).status).toBe(201)
       expect((await ada.del(`/api/households/${hid}`)).status).toBe(204)
       expect(await Expense.countDocuments({ householdId: hid })).toBe(0)
       expect(await MoneyPayment.countDocuments({ householdId: hid })).toBe(0)
+      expect(await RecurringExpense.countDocuments({ householdId: hid })).toBe(0)
    })
 })
 
@@ -278,5 +308,321 @@ describe('push on a new expense', () => {
       await ada.post(`${money}/payments`, { fromId: ada.mid, toId: ben.mid, amountCents: 600, date: '2026-12-13' })
       await settled()
       expect(sent).toEqual([])
+   })
+})
+
+describe('statistics', () => {
+   it('per month and category: the household total and my share; payments don’t count', async () => {
+      const { money, ada, join, expense } = await home()
+      const ben = await join('Ben')
+      await expense(ada, { date: '2026-10-05', amountCents: 4000, split: equal(ada, ben) })
+      await expense(ben, { date: '2026-10-28', amountCents: 90000, category: 'rent', payerId: ben.mid, split: equal(ada, ben) })
+      await expense(ben, { date: '2026-12-01', amountCents: 1500, category: 'leisure', payerId: ben.mid, split: equal(ben) })
+      await ada.post(`${money}/payments`, { fromId: ada.mid, toId: ben.mid, amountCents: 5000, date: '2026-11-15' })
+
+      const res = await ada.get(`${money}/stats?from=2026-10&to=2026-12`)
+      expect(res.status).toBe(200)
+      expect(res.body.months).toEqual([
+         {
+            month: '2026-10',
+            totalCents: 94000,
+            mineCents: 47000,
+            categories: [
+               { category: 'rent', totalCents: 90000, mineCents: 45000 },
+               { category: 'groceries', totalCents: 4000, mineCents: 2000 },
+            ],
+         },
+         { month: '2026-11', totalCents: 0, mineCents: 0, categories: [] },
+         { month: '2026-12', totalCents: 1500, mineCents: 0, categories: [{ category: 'leisure', totalCents: 1500, mineCents: 0 }] },
+      ])
+      expect((await ben.get(`${money}/stats?from=2026-12&to=2026-12`)).body.months[0].mineCents).toBe(1500)
+
+      expect((await ada.get(`${money}/stats?from=2023-12&to=2026-12`)).status).toBe(400) // 37 months
+      expect((await ada.get(`${money}/stats?from=2024-01&to=2026-12`)).status).toBe(200) // 36
+      expect((await ada.get(`${money}/stats?from=2026-12&to=2026-10`)).status).toBe(400)
+      expect((await (await home()).ada.get(`${money}/stats?from=2026-10&to=2026-12`)).status).toBe(404)
+   })
+})
+
+describe('receipts', () => {
+   const photo = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#f4f1ea' } }).png().toBuffer()
+   const files = async () => (await readdir(receiptDir)).sort()
+
+   it('who entered it adds, replaces and removes the photo; everyone in the household can see it, nobody else', async () => {
+      const { money, ada, join, expense } = await home()
+      const ben = await join('Ben')
+      const created = (await expense(ada, { split: equal(ada, ben) })).body
+      expect(created.receiptUrl).toBeNull()
+      const before = await files()
+      const url = `${money}/expenses/${created.id}/receipt`
+
+      // A long till receipt keeps its shape (fitted inside 1600 px, not cropped).
+      const added = await request(app).put(url).set(H).set('Cookie', ada.cookie).attach('image', await photo(400, 2400), { filename: 'r.png', contentType: 'image/png' })
+      expect(added.status).toBe(200)
+      expect(added.body.receiptUrl).toMatch(new RegExp(`^${money}/expenses/${created.id}/receipt\\?v=`))
+      const stored = (await files()).filter((f) => !before.includes(f))
+      expect(stored).toHaveLength(1)
+      expect(await sharp(path.join(receiptDir, stored[0] ?? '')).metadata()).toMatchObject({ format: 'webp', width: 267, height: 1600 })
+
+      const seen = await ben.get(added.body.receiptUrl).buffer(true)
+      expect(seen.status).toBe(200)
+      expect(seen.headers['content-type']).toBe('image/webp')
+      expect(seen.headers['cache-control']).toBe('private, max-age=86400')
+      // Not a public file, and not for other households or signed-out visitors.
+      expect((await request(app).get(`/uploads/receipts/${stored[0]}`)).status).toBe(404)
+      expect((await request(app).get(url)).status).toBe(401)
+      const stranger = await home()
+      expect((await stranger.ada.get(url)).status).toBe(404)
+
+      // Ben didn't enter it: no changes.
+      expect((await request(app).put(url).set(H).set('Cookie', ben.cookie).attach('image', await photo(50, 50), { filename: 'b.png', contentType: 'image/png' })).status).toBe(403)
+      expect((await ben.del(url)).status).toBe(403)
+
+      // Replacing removes the old file.
+      const replaced = await request(app).put(url).set(H).set('Cookie', ada.cookie).attach('image', await photo(80, 60), { filename: 'r2.png', contentType: 'image/png' })
+      expect(replaced.body.receiptUrl).not.toBe(added.body.receiptUrl)
+      expect((await files()).filter((f) => !before.includes(f))).toHaveLength(1)
+      expect(await files()).not.toContain(stored[0])
+
+      const removed = await ada.del(url)
+      expect(removed.body.receiptUrl).toBeNull()
+      expect(await files()).toEqual(before)
+      expect((await ben.get(url)).status).toBe(404)
+   })
+
+   it('refuses what isn’t a photo; deleting the expense or the household deletes the file', async () => {
+      const { hid, money, ada, expense } = await home()
+      const before = await files()
+      const first = (await expense(ada, { split: equal(ada) })).body
+      const second = (await expense(ada, { split: equal(ada) })).body
+      const put = (id: string, data: Buffer, type: string) => request(app).put(`${money}/expenses/${id}/receipt`).set(H).set('Cookie', ada.cookie).attach('image', data, { filename: 'x', contentType: type })
+      expect((await put(first.id, Buffer.from('not a picture'), 'text/plain')).status).toBe(400)
+      expect((await put(first.id, Buffer.from('not a picture'), 'image/png')).status).toBe(400)
+      expect(await files()).toEqual(before)
+
+      await put(first.id, await photo(40, 40), 'image/png')
+      await put(second.id, await photo(40, 40), 'image/png')
+      expect(await files()).toHaveLength(before.length + 2)
+      expect((await ada.del(`${money}/expenses/${first.id}`)).status).toBe(204)
+      expect(await files()).toHaveLength(before.length + 1)
+      expect((await ada.del(`/api/households/${hid}`)).status).toBe(204)
+      expect(await files()).toEqual(before)
+   })
+
+   it('a photo that lost a race with another change answers 409 and leaves no file behind', async () => {
+      const { money, ada, expense } = await home()
+      const { id } = (await expense(ada, { split: equal(ada) })).body
+      const before = await files()
+      const original = Expense.findOneAndUpdate.bind(Expense)
+      // Someone else's photo lands between reading the expense and saving this one.
+      const spy = vi.spyOn(Expense, 'findOneAndUpdate').mockImplementationOnce(((...args: Parameters<typeof original>) => {
+         return (async () => {
+            await Expense.collection.updateOne({ _id: new Types.ObjectId(id) }, { $set: { receiptFile: 'someone-else.webp' } })
+            return original(...args)
+         })()
+      }) as unknown as typeof Expense.findOneAndUpdate)
+      const image = await photo(40, 40)
+      let res: request.Response
+      try {
+         res = await request(app).put(`${money}/expenses/${id}/receipt`).set(H).set('Cookie', ada.cookie).attach('image', image, { filename: 'x.png', contentType: 'image/png' })
+      } finally {
+         spy.mockRestore()
+      }
+      expect(res.status).toBe(409)
+      expect(await files()).toEqual(before)
+      expect((await Expense.findById(id).lean())?.receiptFile).toBe('someone-else.webp')
+   })
+})
+
+describe('recurring expenses', () => {
+   it('one due today is added right away and marked; the list shows when it comes next; live update', async () => {
+      const { hid, money, ada, join } = await home()
+      const ben = await join('Ben')
+      const res = await ada.post(`${money}/recurring`, recurringBody(ada, {}, { split: equal(ada, ben) }))
+      expect(res.status).toBe(201)
+      expect(res.body).toMatchObject({
+         title: 'Netflix',
+         amountCents: 1799,
+         schedule: { unit: 'month', interval: 1, startDate: '2026-12-13', endDate: null },
+         nextDue: '2027-01-13',
+         shares: [
+            { memberId: ada.mid, cents: 900 },
+            { memberId: ben.mid, cents: 899 },
+         ],
+      })
+      expect(notified(hid)).toBe(true)
+      const [added] = (await ada.get(`${money}?from=2026-12&to=2026-12`)).body.expenses
+      expect(added).toMatchObject({ title: 'Netflix', date: '2026-12-13', amountCents: 1799, recurringId: res.body.id, createdBy: ada.mid })
+      expect((await ben.get(`${money}/recurring`)).body.recurring).toMatchObject([{ id: res.body.id, nextDue: '2027-01-13' }])
+      // Recurring expenses don't push (plan): they would arrive every month.
+      await settled()
+      expect(to(ben)).toHaveLength(0)
+   })
+
+   it('a first payment in the past starts from today: missed dates aren’t added', async () => {
+      const { money, ada } = await home()
+      const res = await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2026-01-31' }))
+      expect(res.body.nextDue).toBe('2026-12-31')
+      expect(await addedDates(res.body.id)).toEqual([])
+   })
+
+   it('the worker adds what is due, once, even when two runs overlap; then moves on', async () => {
+      const { money, ada } = await home()
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body
+      await runAt('2026-12-31T22:30:00Z') // 23:30 in Berlin: not yet
+      expect(await addedDates(id)).toEqual([])
+      const runs = await Promise.all([runAt('2026-12-31T23:30:00Z'), runAt('2026-12-31T23:30:00Z')])
+      expect(runs.map((r) => r.failed)).toEqual([0, 0])
+      await runAt('2027-01-01T12:00:00Z')
+      expect(await addedDates(id)).toEqual(['2027-01-01'])
+      expect((await ada.get(`${money}/recurring`)).body.recurring[0].nextDue).toBe('2027-02-01')
+   })
+
+   it('after the worker was down it catches up, at most 12 at a time; the end stops it', async () => {
+      const { money, ada } = await home()
+      const weekly = (await ada.post(`${money}/recurring`, recurringBody(ada, { unit: 'week', startDate: '2026-12-20' }))).body.id
+      const yearly = (await ada.post(`${money}/recurring`, recurringBody(ada, { unit: 'year', startDate: '2027-01-01' }))).body.id
+      const ending = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2026-12-31', endDate: '2027-02-27' }))).body.id
+      await runAt('2027-01-10T12:00:00Z')
+      expect(await addedDates(weekly)).toEqual(['2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10'])
+      expect(await addedDates(yearly)).toEqual(['2027-01-01'])
+      await runAt('2027-12-01T12:00:00Z')
+      expect(await addedDates(weekly)).toHaveLength(16) // 4 + 12; the rest next run
+      expect(await addedDates(ending)).toEqual(['2026-12-31', '2027-01-31']) // 28 February is after the end
+      await runAt('2027-12-01T12:15:00Z')
+      expect(await addedDates(weekly)).toHaveLength(28)
+      const list = (await ada.get(`${money}/recurring`)).body.recurring as { id: string; nextDue: string | null }[]
+      // Ended ones come last.
+      expect(list.map((r) => [r.id, r.nextDue])).toEqual([
+         [weekly, '2027-07-04'], // 28th date 27 June: the worker catches up over a few runs,
+         [yearly, '2028-01-01'],
+         [ending, null],
+      ])
+   })
+
+   it('due dates follow the time zone of who set it up', async () => {
+      const { money, ada } = await home()
+      const membership = await Membership.findById(ada.mid)
+      await User.updateOne({ _id: membership?.userId }, { timezone: 'America/New_York' })
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body
+      await runAt('2027-01-01T03:00:00Z') // 22:00 on 31 December in New York
+      expect(await addedDates(id)).toEqual([])
+      await runAt('2027-01-01T05:30:00Z')
+      expect(await addedDates(id)).toEqual(['2027-01-01'])
+   })
+
+   it('edits apply from today on, never twice for one day; stopping keeps what was added', async () => {
+      const { money, ada } = await home()
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada))).body
+      const edited = await ada.put(`${money}/recurring/${id}`, recurringBody(ada, {}, { amountCents: 1999 }))
+      expect(edited.status).toBe(200)
+      expect(edited.body).toMatchObject({ amountCents: 1999, nextDue: '2027-01-13' })
+      expect(edited.body.editedAt).toBe(NOW.toISOString())
+      expect(await addedDates(id)).toEqual(['2026-12-13'])
+      await runAt('2027-01-13T12:00:00Z')
+      expect((await Expense.find({ recurringId: id }).sort({ date: 1 }).lean()).map((e) => e.amountCents)).toEqual([1799, 1999])
+      expect((await ada.del(`${money}/recurring/${id}`)).status).toBe(204)
+      expect(await RecurringExpense.countDocuments({ _id: id })).toBe(0)
+      expect(await addedDates(id)).toHaveLength(2)
+   })
+
+   it('who set it up and admins change it; other members get 403, strangers 404', async () => {
+      const { money, ada, join, hid } = await home()
+      const ben = await join('Ben')
+      const cy = await join('Cy', 'admin')
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body
+      expect((await ben.put(`${money}/recurring/${id}`, recurringBody(ada, { startDate: '2027-01-01' }))).status).toBe(403)
+      expect((await ben.del(`${money}/recurring/${id}`)).status).toBe(403)
+      expect((await cy.put(`${money}/recurring/${id}`, recurringBody(ada, { startDate: '2027-01-01' }, { title: 'Disney+' }))).status).toBe(200)
+      const stranger = await signedInUser(app, 'Eve')
+      const eve = as(stranger.cookie)
+      const otherHome = (await eve.post('/api/households', { name: 'Elsewhere' })).body.id as string
+      expect((await eve.get(`/api/households/${hid}/money/recurring`)).status).toBe(404)
+      expect((await eve.del(`/api/households/${otherHome}/money/recurring/${id}`)).status).toBe(404)
+      expect((await cy.del(`${money}/recurring/${id}`)).status).toBe(204)
+   })
+
+   it('someone leaving ends the ones they pay or share in; the others go on', async () => {
+      const { hid, money, ada, join } = await home()
+      const ben = await join('Ben')
+      const shared = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }, { title: 'Rent', split: equal(ada, ben) }))).body.id
+      const paidByBen = (await ben.post(`${money}/recurring`, recurringBody(ben, { startDate: '2027-01-01' }, { title: 'Internet', split: equal(ada, ben) }))).body.id
+      const adaOnly = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body.id
+      notices.mockClear()
+      expect((await ben.post(`/api/households/${hid}/leave`)).status).toBe(204)
+      expect(notified(hid)).toBe(true)
+      const list = (await ada.get(`${money}/recurring`)).body.recurring as { id: string; nextDue: string | null }[]
+      expect(Object.fromEntries(list.map((r) => [r.id, r.nextDue]))).toEqual({ [shared]: null, [paidByBen]: null, [adaOnly]: '2027-01-01' })
+      await runAt('2027-01-01T12:00:00Z')
+      expect([await addedDates(shared), await addedDates(paidByBen), await addedDates(adaOnly)]).toEqual([[], [], ['2027-01-01']])
+      // Saving it unchanged can't bring Ben back; without him it starts again.
+      expect((await ada.put(`${money}/recurring/${shared}`, recurringBody(ada, { startDate: '2027-01-01' }, { title: 'Rent', split: equal(ada, ben) }))).status).toBe(400)
+      expect((await ada.put(`${money}/recurring/${paidByBen}`, recurringBody(ben, { startDate: '2027-01-01' }, { title: 'Internet', split: equal(ada) }))).status).toBe(400)
+      const restarted = await ada.put(`${money}/recurring/${shared}`, recurringBody(ada, { startDate: '2027-01-01' }, { title: 'Rent' }))
+      expect(restarted.status).toBe(200)
+      expect(restarted.body.nextDue).toBe('2027-01-01')
+      const stored = await RecurringExpense.findById(shared).lean()
+      expect([stored?.payerId.toString(), stored?.split.people.map((p) => p.memberId.toString())]).toEqual([ada.mid, [ada.mid]])
+   })
+
+   it('someone leaving while it is being saved: it ends instead of charging them', async () => {
+      const { money, ada, join } = await home()
+      const ben = await join('Ben')
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }, { split: equal(ada, ben) }))).body
+      const original = RecurringExpense.prototype.save
+      // Ben's membership goes after the check of who is in the household, before the edit is stored.
+      const spy = vi.spyOn(RecurringExpense.prototype, 'save').mockImplementationOnce(async function (this: InstanceType<typeof RecurringExpense>) {
+         await Membership.deleteOne({ _id: ben.mid })
+         return original.call(this)
+      })
+      let res: request.Response
+      try {
+         res = await ada.put(`${money}/recurring/${id}`, recurringBody(ada, { startDate: '2027-01-01' }, { split: equal(ada, ben) }))
+      } finally {
+         spy.mockRestore()
+      }
+      expect(res.status).toBe(200)
+      expect(res.body.nextDue).toBeNull()
+      expect((await RecurringExpense.findById(id).lean())?.nextDue).toBeNull()
+   })
+
+   it('one broken entry doesn’t stop the others', async () => {
+      const { money, ada } = await home()
+      const broken = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }, { title: 'Broken' }))).body.id
+      const fine = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body.id
+      await RecurringExpense.updateOne({ _id: broken }, { timezone: 'Not/A_Zone' })
+      const failures: string[] = []
+      const run = await runRecurringExpenses({ now: new Date('2027-01-01T12:00:00Z'), log: (message) => failures.push(message) })
+      expect(run.failed).toBeGreaterThanOrEqual(1)
+      expect(failures).toContain('recurring expense failed')
+      expect(await addedDates(broken)).toEqual([])
+      expect(await addedDates(fine)).toEqual(['2027-01-01'])
+   })
+
+   it('the worker doesn’t move on an entry edited after it was read', async () => {
+      const { money, ada } = await home()
+      const { id } = (await ada.post(`${money}/recurring`, recurringBody(ada, { startDate: '2027-01-01' }))).body
+      const stale = await RecurringExpense.findById(id).lean()
+      if (!stale) throw new Error('missing')
+      // An edit lands between the worker's read and its move: every 3 months from 1 February.
+      await ada.put(`${money}/recurring/${id}`, recurringBody(ada, { startDate: '2027-02-01', interval: 3 }))
+      await addDueExpenses(stale, new Date('2027-01-01T12:00:00Z'))
+      const now = await RecurringExpense.findById(id).lean()
+      expect([now?.nextIndex, now?.nextDue]).toEqual([0, '2027-02-01'])
+   })
+
+   it('validates the input', async () => {
+      const { hid, money, ada, profile } = await home()
+      const bad = async (schedule: Partial<Record<string, unknown>>, body: Partial<Record<string, unknown>> = {}) => (await ada.post(`${money}/recurring`, recurringBody(ada, schedule, body))).status
+      expect(await bad({ interval: 0 })).toBe(400)
+      expect(await bad({ interval: 13 })).toBe(400)
+      expect(await bad({ unit: 'day' })).toBe(400)
+      expect(await bad({ startDate: '2027-02-30' })).toBe(400)
+      expect(await bad({ endDate: '2026-12-12' })).toBe(400)
+      expect(await bad({}, { date: '2026-12-13' })).toBe(400)
+      expect(await bad({}, { payerId: await profile() })).toBe(400)
+      expect(await bad({}, { split: { mode: 'exact', people: [{ memberId: ada.mid, cents: 1 }] } })).toBe(400)
+      expect(await bad({ unit: 'year', interval: 12, endDate: '2026-12-13' })).toBe(201)
+      expect(await RecurringExpense.countDocuments({ householdId: hid })).toBe(1)
    })
 })

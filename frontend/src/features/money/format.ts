@@ -17,6 +17,10 @@ export const CATEGORY_LABELS: Record<MoneyCategory, string> = {
 export type SplitMode = 'equal' | 'shares' | 'exact'
 export const MAX_AMOUNT_CENTS = 10_000_000
 export const MAX_WEIGHT = 100
+/** Server: backend/src/domain/moneyRecurring.ts */
+export const REPEAT_UNITS = ['week', 'month', 'year'] as const
+export type RepeatUnit = (typeof REPEAT_UNITS)[number]
+export const MAX_INTERVAL = 12
 
 /** EUR only (user decision), written the way the browser's language does. */
 export const euro = (cents: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' }).format(cents / 100)
@@ -95,4 +99,26 @@ export function entriesByMonth<E extends Dated, P extends Dated>(expenses: E[], 
       else groups.push({ month, entries: [entry] })
    }
    return groups
+}
+
+const UNIT_WORDS: Record<RepeatUnit, { one: string; every: string; many: string }> = {
+   week: { one: 'Weekly', every: 'week', many: 'weeks' },
+   month: { one: 'Monthly', every: 'month', many: 'months' },
+   year: { one: 'Yearly', every: 'year', many: 'years' },
+}
+
+/** "Monthly", "Every 3 months"; `unitWord` for a picker: "week" / "weeks". */
+export const repeatLabel = (unit: RepeatUnit, interval: number) => (interval === 1 ? UNIT_WORDS[unit].one : `Every ${interval} ${UNIT_WORDS[unit].many}`)
+export const unitWord = (unit: RepeatUnit, interval: number) => (interval === 1 ? UNIT_WORDS[unit].every : UNIT_WORDS[unit].many)
+
+/** "13 Jan 2027" for a `YYYY-MM-DD` date. */
+export const dateLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+/**
+ * The split's people in their saved order first, then everyone else: the server gives odd cents to
+ * the first people in the list, so saving an edit unchanged must keep the order.
+ */
+export function savedOrderFirst<T extends { id: string }>(people: readonly T[], savedIds: readonly string[]): T[] {
+   const saved = savedIds.flatMap((id) => people.filter((p) => p.id === id))
+   return [...saved, ...people.filter((p) => !savedIds.includes(p.id))]
 }

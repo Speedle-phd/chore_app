@@ -11,6 +11,8 @@ type DatePickerProps = {
    value: string
    onChange: (value: string) => void
    'aria-label': string
+   /** The id of an error or hint about this field. */
+   'aria-describedby'?: string | undefined
    invalid?: boolean
    className?: string
 }
@@ -27,7 +29,7 @@ const WEEKDAYS = monthGrid('2026-11')[1]?.map((d) => ({
  * Keyboard (WAI-ARIA date picker dialog): arrows move by day/week, Home/End to
  * week start/end, PageUp/PageDown by month (+Shift: year), Enter selects, Esc closes.
  */
-export function DatePicker({ value, onChange, 'aria-label': label, invalid, className }: DatePickerProps) {
+export function DatePicker({ value, onChange, 'aria-label': label, 'aria-describedby': describedBy, invalid, className }: DatePickerProps) {
    const [open, setOpen] = useState(false)
    const [focus, setFocus] = useState(value || today())
    const grid = useRef<HTMLTableElement>(null)
@@ -85,6 +87,7 @@ export function DatePicker({ value, onChange, 'aria-label': label, invalid, clas
                   type='button'
                   aria-label={`${label}: ${pretty}`}
                   aria-invalid={invalid || undefined}
+                  aria-describedby={describedBy}
                   className={cn(
                      'flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-base transition-colors outline-none md:text-sm dark:bg-input/30',
                      'hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-expanded:border-ring',

@@ -39,6 +39,10 @@ const envSchema = z.object({
    RECIPE_UPLOAD_DIR: z
       .string()
       .default(path.resolve(process.cwd(), 'uploads', 'recipes')),
+   /** Receipt photos (household money); not served as static files. */
+   RECEIPT_UPLOAD_DIR: z
+      .string()
+      .default(path.resolve(process.cwd(), 'uploads', 'receipts')),
    /** Internal URL of the mailer service (not reachable from outside Compose). */
    MAILER_URL: z.url().default('http://mailer:8000'),
    MAILER_KEY: z.string().min(32, 'MAILER_KEY must be at least 32 characters'),

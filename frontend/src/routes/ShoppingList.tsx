@@ -9,6 +9,7 @@ import PageHeader from '@/components/PageHeader'
 import { Button } from '@/components/ui/button'
 import { useHousehold, useMembers } from '@/features/households/householdsApi'
 import { canDeleteShared } from '@/features/households/permissions'
+import { BasketExpenseOffer } from '@/features/money/BasketExpenseOffer'
 import { AddItemBar } from '@/features/shopping/AddItemBar'
 import { CategoriesDialog } from '@/features/shopping/CategoriesDialog'
 import { categoryIcon } from '@/features/shopping/categoryIcons'
@@ -39,6 +40,8 @@ const ShoppingList = () => {
    const items = useListItems(household.id, current?.id ?? null)
    const [editing, setEditing] = useState<ShoppingItem | null>(null)
    const [managing, setManaging] = useState(false)
+   /** After clearing a basket: offer to add the shop as an expense (household money). */
+   const [offerFor, setOfferFor] = useState<string | null>(null)
 
    const header = (
       <PageHeader
@@ -99,7 +102,8 @@ const ShoppingList = () => {
                canDelete={(l) => canDeleteShared(household.role, l.createdBy === me?.id)}
             />
             <AddItemBar householdId={household.id} listId={current.id} categories={categories.data} />
-            <ListBody householdId={household.id} items={items} categories={categories.data} onEdit={setEditing} listId={current.id} />
+            {offerFor === current.id && <BasketExpenseOffer householdId={household.id} listName={current.name} members={members.data ?? []} onDone={() => setOfferFor(null)} />}
+            <ListBody householdId={household.id} items={items} categories={categories.data} onEdit={setEditing} listId={current.id} onCleared={() => setOfferFor(current.id)} />
          </div>
          {editing && <ItemDialog householdId={household.id} item={editing} categories={categories.data} onClose={() => setEditing(null)} />}
          {managing && <CategoriesDialog householdId={household.id} categories={categories.data} onClose={() => setManaging(false)} />}
@@ -116,12 +120,14 @@ function ListBody({
    items,
    categories,
    onEdit,
+   onCleared,
 }: {
    householdId: string
    listId: string
    items: ReturnType<typeof useListItems>
    categories: NonNullable<ReturnType<typeof useCategories>['data']>
    onEdit: (item: ShoppingItem) => void
+   onCleared: () => void
 }) {
    const clear = useClearBasket(householdId, listId)
    const restore = useAddItems(householdId, listId)
@@ -141,7 +147,8 @@ function ListBody({
 
    const clearBasket = () =>
       clear.mutate(undefined, {
-         onSuccess: (removed) =>
+         onSuccess: (removed) => {
+            onCleared()
             toast.success(`Cleared ${removed.length} ${removed.length === 1 ? 'item' : 'items'}`, {
                action: {
                   label: 'Undo',
@@ -150,7 +157,8 @@ function ListBody({
                         removed.map((i) => ({ name: i.name, quantity: i.quantity, unit: i.unit, note: i.note, categoryId: i.categoryId, checked: true })),
                      ),
                },
-            }),
+            })
+         },
          onError: (e) => toast.error(apiError(e).message),
       })
 

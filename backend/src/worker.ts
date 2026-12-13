@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import mongoose from 'mongoose'
 import pino from 'pino'
 import { loadEnv } from './config/env'
+import { runRecurringExpenses } from './money/recurringJob'
 import { createMailer } from './mail/mailer'
 import { runDailyPushes } from './push/dailyPushJob'
 import { createPushSender } from './push/pushSender'
@@ -10,7 +11,7 @@ import { runReminderDigests } from './reminders/digestJob'
 
 /**
  * Background worker (its own container, same image as the backend): sends the
- * daily reminder digests (e-mail) and the morning push. Wakes every few minutes;
+ * daily reminder digests (e-mail) and the morning push, and adds due recurring expenses. Wakes every few minutes;
  * each person gets theirs once their local time passes 08:00. Writes a heartbeat
  * file for the health check.
  */
@@ -30,27 +31,40 @@ async function tick() {
    running = (async () => {
       const warn = (message: string, extra?: object) => log.warn(extra, message)
       // Each job on its own: one failing doesn't skip the other.
-      const jobs = [
-         async () => {
-            const run = await runReminderDigests({ now: new Date(), sendMail, appUrl: env.APP_URL, log: warn })
-            if (run.sent || run.failed) log.info(run, 'reminder digests')
-         },
-         async () => {
-            const run = await runDailyPushes({ now: new Date(), push, log: warn })
-            if (run.sent || run.failed) log.info(run, 'morning pushes')
-         },
+      const jobs: [string, () => Promise<void>][] = [
+         [
+            'reminder run failed',
+            async () => {
+               const run = await runReminderDigests({ now: new Date(), sendMail, appUrl: env.APP_URL, log: warn })
+               if (run.sent || run.failed) log.info(run, 'reminder digests')
+            },
+         ],
+         [
+            'morning push run failed',
+            async () => {
+               const run = await runDailyPushes({ now: new Date(), push, log: warn })
+               if (run.sent || run.failed) log.info(run, 'morning pushes')
+            },
+         ],
+         [
+            'recurring expense run failed',
+            async () => {
+               const run = await runRecurringExpenses({ now: new Date(), log: warn })
+               if (run.added || run.failed) log.info(run, 'recurring expenses')
+            },
+         ],
       ]
       let finished = 0
-      for (const [i, job] of jobs.entries()) {
+      for (const [failure, job] of jobs) {
          try {
             await job()
             finished++
          } catch (error) {
-            log.error(error, i === 0 ? 'reminder run failed' : 'morning push run failed')
+            log.error(error, failure)
          }
       }
       try {
-         // Healthy while at least one job still finishes (both failing = e.g. the database is gone).
+         // Healthy while at least one job still finishes (all failing = e.g. the database is gone).
          if (finished) await writeFile(HEARTBEAT_FILE, new Date().toISOString())
       } catch (error) {
          log.error(error, 'heartbeat write failed')

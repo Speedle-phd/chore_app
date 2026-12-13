@@ -23,6 +23,8 @@
    --color-chart-3: var(--chart-3);
    --color-chart-2: var(--chart-2);
    --color-chart-1: var(--chart-1);
+   /* An opaque tint of chart-1 for the rest of a whole when chart-1 marks the part (money statistics). */
+   --color-chart-1-soft: color-mix(in oklab, var(--chart-1) 32%, var(--card));
    --color-ring: var(--ring);
    --color-input: var(--input);
    --color-border: var(--border);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { balances, formatEuro, MAX_AMOUNT_CENTS, settleUp, splitCents, type Share } from './money'
+import { balances, formatEuro, MAX_AMOUNT_CENTS, monthRange, moneyStats, settleUp, splitCents, type Share } from './money'
 
 const people = (...ids: string[]) => ids.map((memberId) => ({ memberId }))
 const sharesOf = (result: ReturnType<typeof splitCents>): Share[] => {
@@ -104,5 +104,44 @@ describe('formatEuro', () => {
    it('writes euros the German way', () => {
       expect(formatEuro(4210)).toBe('42,10\u00a0€')
       expect(formatEuro(123456)).toBe('1.234,56\u00a0€')
+   })
+})
+
+describe('moneyStats', () => {
+   it('sums the household total and my share per month and category; empty months stay', () => {
+      const shares = (me: number, ben: number) => [
+         { memberId: 'me', cents: me },
+         { memberId: 'ben', cents: ben },
+      ]
+      const stats = moneyStats(
+         [
+            { date: '2026-10-03', category: 'groceries', amountCents: 4000, shares: shares(2000, 2000) },
+            { date: '2026-10-20', category: 'rent', amountCents: 90000, shares: shares(45000, 45000) },
+            { date: '2026-10-21', category: 'groceries', amountCents: 1000, shares: shares(0, 1000) },
+            { date: '2026-12-01', category: 'leisure', amountCents: 3000, shares: shares(1000, 2000) },
+            // Outside the range: left out.
+            { date: '2026-09-30', category: 'other', amountCents: 999, shares: shares(999, 0) },
+         ],
+         'me',
+         monthRange('2026-10', '2026-12'),
+      )
+      expect(stats).toEqual([
+         {
+            month: '2026-10',
+            totalCents: 95000,
+            mineCents: 47000,
+            categories: [
+               { category: 'rent', totalCents: 90000, mineCents: 45000 },
+               { category: 'groceries', totalCents: 5000, mineCents: 2000 },
+            ],
+         },
+         { month: '2026-11', totalCents: 0, mineCents: 0, categories: [] },
+         { month: '2026-12', totalCents: 3000, mineCents: 1000, categories: [{ category: 'leisure', totalCents: 3000, mineCents: 1000 }] },
+      ])
+   })
+
+   it('lists months across a year change', () => {
+      expect(monthRange('2025-11', '2026-02')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02'])
+      expect(monthRange('2026-03', '2026-03')).toEqual(['2026-03'])
    })
 })

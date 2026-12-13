@@ -1,17 +1,19 @@
 import { useId, useMemo, useState } from 'react'
-import { ArrowRight, HandCoins, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, Trash2, Wallet } from 'lucide-react'
+import { ArrowRight, HandCoins, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, Repeat, Trash2, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiError } from '@/api/client'
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog'
 import EmptyState from '@/components/EmptyState'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Household, Member } from '@/features/households/householdsApi'
 import { Person } from '@/features/stats/parts'
 import { cn } from '@/lib/utils'
+import { CategoryIcon } from './CategoryIcon'
 import { ExpenseDialog } from './ExpenseDialog'
-import { CATEGORY_LABELS, entriesByMonth, euro, monthLabel, monthsBefore, today } from './format'
-import { useDeleteExpense, useDeletePayment, useMoney, type Expense, type Payment, type Transfer } from './moneyApi'
+import { CATEGORY_LABELS, dateLabel, entriesByMonth, euro, monthLabel, monthsBefore, repeatLabel, today } from './format'
+import { useDeleteExpense, useDeletePayment, useDeleteRecurring, useMoney, useRecurring, type Expense, type Payment, type RecurringExpense, type Transfer } from './moneyApi'
 import { PaymentDialog } from './PaymentDialog'
 
 /** Months shown at first, and added by "Show earlier months". App choice. */
@@ -19,7 +21,14 @@ const MONTHS_PER_PAGE = 3
 
 const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
-type Editing = { kind: 'expense'; expense: Expense | null } | { kind: 'payment'; payment: Payment | null; suggestion?: Transfer } | null
+type Editing =
+   | { kind: 'expense'; expense: Expense | null }
+   | { kind: 'recurring'; recurring: RecurringExpense }
+   | { kind: 'payment'; payment: Payment | null; suggestion?: Transfer }
+   | null
+type Deleting = { kind: 'expense'; item: Expense } | { kind: 'payment'; item: Payment } | { kind: 'recurring'; item: RecurringExpense } | null
+
+const DELETED = { expense: 'Expense deleted', payment: 'Payment deleted', recurring: 'Recurring expense stopped' } as const
 
 /** Money: balances, settling up, and the household's expenses and payments by month. */
 export function MoneyView({ household, members, adding, onAdded }: { household: Household; members: Member[]; adding: boolean; onAdded: () => void }) {
@@ -29,9 +38,11 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
    const range = { from: monthsBefore(thisMonth, pages * MONTHS_PER_PAGE - 1), to: '9999-12' }
    const overview = useMoney(household.id, range)
    const [editing, setEditing] = useState<Editing>(null)
-   const [deleting, setDeleting] = useState<{ kind: 'expense'; item: Expense } | { kind: 'payment'; item: Payment } | null>(null)
+   const [deleting, setDeleting] = useState<Deleting>(null)
    const deleteExpense = useDeleteExpense(household.id)
    const deletePayment = useDeletePayment(household.id)
+   const deleteRecurring = useDeleteRecurring(household.id)
+   const recurring = useRecurring(household.id)
    const me = members.find((m) => m.isMe)
    const member = (mid: string) => members.find((m) => m.id === mid)
    const name = (mid: string) => member(mid)?.fname ?? 'Former member'
@@ -61,7 +72,7 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
    const pickable = [me.id, ...money.people.filter((p) => p !== me.id)]
    const leftWithBalance = money.balances.map((b) => b.memberId).filter((mid) => !money.people.includes(mid))
    const asPeople = (ids: string[]) => ids.map((mid) => ({ id: mid, member: member(mid) }))
-   const expensePeople = (expense: Expense | null) => {
+   const expensePeople = (expense: Pick<Expense, 'payerId' | 'split'> | null) => {
       const extra = expense ? [expense.payerId, ...expense.split.people.map((p) => p.memberId)].filter((mid) => !pickable.includes(mid)) : []
       return asPeople([...pickable, ...new Set(extra)])
    }
@@ -71,12 +82,14 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
    }
    const canChange = (entry: { createdBy: string }) => money.canChangeAll || entry.createdBy === me.id
    const myBalance = money.balances.find((b) => b.memberId === me.id)?.cents ?? 0
-   const expenseOpen = adding || editing?.kind === 'expense'
+   const expenseOpen = adding || editing?.kind === 'expense' || editing?.kind === 'recurring'
+   const editedRecurring = editing?.kind === 'recurring' ? editing.recurring : null
 
    const confirmDelete = () => {
       if (!deleting) return
-      const done = { onSuccess: () => (toast.success(deleting.kind === 'expense' ? 'Expense deleted' : 'Payment deleted'), setDeleting(null)), onError: (e: unknown) => toast.error(apiError(e).message) }
+      const done = { onSuccess: () => (toast.success(DELETED[deleting.kind]), setDeleting(null)), onError: (e: unknown) => toast.error(apiError(e).message) }
       if (deleting.kind === 'expense') deleteExpense.mutate(deleting.item.id, done)
+      else if (deleting.kind === 'recurring') deleteRecurring.mutate(deleting.item.id, done)
       else deletePayment.mutate(deleting.item.id, done)
    }
 
@@ -146,6 +159,37 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
             </section>
          </div>
 
+         {recurring.isError ? (
+            <p role='alert' className='text-sm text-destructive'>
+               Couldn’t load the recurring expenses: {apiError(recurring.error).message}{' '}
+               <Button variant='link' size='sm' className='h-auto p-0' onClick={() => void recurring.refetch()}>
+                  Try again
+               </Button>
+            </p>
+         ) : (
+            recurring.data &&
+            recurring.data.length > 0 && (
+               <section aria-labelledby={`${id}-recurring`} className='space-y-2'>
+                  <h2 id={`${id}-recurring`} className='text-base font-semibold'>
+                     Recurring
+                  </h2>
+                  <ul className='divide-y rounded-xl border bg-card'>
+                     {recurring.data.map((r) => (
+                        <RecurringRow
+                           key={r.id}
+                           recurring={r}
+                           meId={me.id}
+                           name={name}
+                           canChange={canChange(r)}
+                           onEdit={() => setEditing({ kind: 'recurring', recurring: r })}
+                           onStop={() => setDeleting({ kind: 'recurring', item: r })}
+                        />
+                     ))}
+                  </ul>
+               </section>
+            )
+         )}
+
          <section aria-labelledby={`${id}-entries`} className='space-y-4'>
             <h2 id={`${id}-entries`} className='text-base font-semibold'>
                Expenses and payments
@@ -200,9 +244,11 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
          {expenseOpen && (
             <ExpenseDialog
                householdId={household.id}
-               people={expensePeople(editing?.kind === 'expense' ? editing.expense : null)}
+               // A recurring one charges people from now on: only current accounts (who left is dropped).
+               people={editedRecurring ? asPeople(pickable) : expensePeople(editing?.kind === 'expense' ? editing.expense : null)}
                meId={me.id}
                expense={editing?.kind === 'expense' ? editing.expense : null}
+               recurring={editedRecurring}
                onClose={() => {
                   setEditing(null)
                   onAdded()
@@ -222,20 +268,23 @@ export function MoneyView({ household, members, adding, onAdded }: { household: 
          <ConfirmDeleteDialog
             open={deleting !== null}
             onOpenChange={(open) => !open && setDeleting(null)}
-            title={deleting?.kind === 'payment' ? 'Delete this payment?' : 'Delete this expense?'}
+            title={deleting?.kind === 'payment' ? 'Delete this payment?' : deleting?.kind === 'recurring' ? 'Stop this recurring expense?' : 'Delete this expense?'}
             description={
                deleting?.kind === 'expense'
                   ? `“${deleting.item.title}” (${euro(deleting.item.amountCents)}) is removed and the balances change for everyone in it.`
-                  : 'The balances change back as if it hadn’t been paid.'
+                  : deleting?.kind === 'recurring'
+                    ? `“${deleting.item.title}” isn’t added any more. Expenses already added stay; delete them one by one if needed.`
+                    : 'The balances change back as if it hadn’t been paid.'
             }
-            isPending={deleteExpense.isPending || deletePayment.isPending}
+            {...(deleting?.kind === 'recurring' ? { confirmLabel: 'Stop' } : {})}
+            isPending={deleteExpense.isPending || deletePayment.isPending || deleteRecurring.isPending}
             onConfirm={confirmDelete}
          />
       </div>
    )
 }
 
-function RowMenu({ label, onEdit, onDelete }: { label: string; onEdit: () => void; onDelete: () => void }) {
+function RowMenu({ label, onEdit, onDelete, deleteLabel = 'Delete' }: { label: string; onEdit: () => void; onDelete: () => void; deleteLabel?: string }) {
    return (
       <DropdownMenu>
          <DropdownMenuTrigger render={<Button variant='ghost' size='icon-sm' aria-label={`More for ${label}`} />}>
@@ -248,7 +297,7 @@ function RowMenu({ label, onEdit, onDelete }: { label: string; onEdit: () => voi
             </DropdownMenuItem>
             <DropdownMenuItem variant='destructive' onClick={onDelete}>
                <Trash2 />
-               Delete
+               {deleteLabel}
             </DropdownMenuItem>
          </DropdownMenuContent>
       </DropdownMenu>
@@ -275,6 +324,7 @@ function ExpenseRow({
    const forWhom = expense.shares.filter((s) => s.cents > 0).map((s) => (s.memberId === meId ? 'you' : name(s.memberId)))
    return (
       <li className='flex items-start gap-3 px-4 py-3'>
+         <CategoryIcon category={expense.category} className='mt-1' />
          <div className='min-w-0 flex-1'>
             <p className='flex flex-wrap items-baseline justify-between gap-x-3'>
                <span className='font-medium break-words'>{expense.title}</span>
@@ -282,13 +332,60 @@ function ExpenseRow({
             </p>
             <p className='text-sm text-muted-foreground'>
                {payer} paid · {CATEGORY_LABELS[expense.category]} · {dayLabel(expense.date)}
+               {expense.recurringId && (
+                  <>
+                     {' · '}
+                     <Repeat className='inline size-3.5 align-[-2px]' aria-hidden /> Recurring
+                  </>
+               )}
             </p>
             <p className='text-sm text-muted-foreground'>
                For {forWhom.join(', ')}
                {mine > 0 && <> · your share {euro(mine)}</>}
             </p>
          </div>
+         {expense.receiptUrl && <ReceiptButton title={expense.title} url={expense.receiptUrl} />}
          {canChange && <RowMenu label={`“${expense.title}”`} onEdit={onEdit} onDelete={onDelete} />}
+      </li>
+   )
+}
+
+function RecurringRow({
+   recurring,
+   meId,
+   name,
+   canChange,
+   onEdit,
+   onStop,
+}: {
+   recurring: RecurringExpense
+   meId: string
+   name: (mid: string) => string
+   canChange: boolean
+   onEdit: () => void
+   onStop: () => void
+}) {
+   const { schedule, nextDue } = recurring
+   const mine = recurring.shares.find((s) => s.memberId === meId)?.cents ?? 0
+   const payer = recurring.payerId === meId ? 'You pay' : `${name(recurring.payerId)} pays`
+   return (
+      <li className='flex items-start gap-3 px-4 py-3'>
+         <CategoryIcon category={recurring.category} className='mt-1' />
+         <div className='min-w-0 flex-1'>
+            <p className='flex flex-wrap items-baseline justify-between gap-x-3'>
+               <span className='font-medium break-words'>{recurring.title}</span>
+               <span className='font-semibold tabular-nums'>{euro(recurring.amountCents)}</span>
+            </p>
+            <p className='text-sm text-muted-foreground'>
+               <Repeat className='inline size-3.5 align-[-2px]' aria-hidden /> {repeatLabel(schedule.unit, schedule.interval)} · {nextDue ? `next ${dateLabel(nextDue)}` : 'ended'}
+               {nextDue && schedule.endDate && <> · until {dateLabel(schedule.endDate)}</>}
+            </p>
+            <p className='text-sm text-muted-foreground'>
+               {payer} · {CATEGORY_LABELS[recurring.category]}
+               {mine > 0 && <> · your share {euro(mine)}</>}
+            </p>
+         </div>
+         {canChange && <RowMenu label={`“${recurring.title}”`} onEdit={onEdit} onDelete={onStop} deleteLabel='Stop' />}
       </li>
    )
 }
@@ -312,5 +409,29 @@ function PaymentRow({ payment, name, canChange, onEdit, onDelete }: { payment: P
          </div>
          {canChange && <RowMenu label={`the payment of ${euro(payment.amountCents)}`} onEdit={onEdit} onDelete={onDelete} />}
       </li>
+   )
+}
+
+/** Opens the receipt photo in a dialog (served only to people in the household). */
+function ReceiptButton({ title, url }: { title: string; url: string }) {
+   const [open, setOpen] = useState(false)
+   return (
+      <>
+         <Button variant='ghost' size='icon-sm' aria-label={`Receipt for “${title}”`} onClick={() => setOpen(true)}>
+            <Receipt />
+         </Button>
+         <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className='sm:max-w-lg'>
+               <DialogHeader>
+                  <DialogTitle>Receipt</DialogTitle>
+                  <DialogDescription>{title}</DialogDescription>
+               </DialogHeader>
+               <img src={url} alt={`Receipt for “${title}”`} className='max-h-[70dvh] w-full rounded-lg border bg-muted object-contain' />
+               <a href={url} target='_blank' rel='noopener noreferrer' className='text-sm font-medium text-primary underline-offset-4 hover:underline'>
+                  Open full size<span className='sr-only'> (opens in a new tab)</span>
+               </a>
+            </DialogContent>
+         </Dialog>
+      </>
    )
 }

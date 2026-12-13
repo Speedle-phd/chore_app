@@ -127,7 +127,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
       avatarDir: env.AVATAR_UPLOAD_DIR,
    })
 
-   const households = createHouseholdService({ avatarDir: env.AVATAR_UPLOAD_DIR, recipeDir: env.RECIPE_UPLOAD_DIR })
+   const households = createHouseholdService({ avatarDir: env.AVATAR_UPLOAD_DIR, recipeDir: env.RECIPE_UPLOAD_DIR, receiptDir: env.RECEIPT_UPLOAD_DIR })
    const calendar = createCalendarService()
    const ical = createIcalService({ calendar, appUrl: env.APP_URL })
    const push = createPushService({
@@ -176,7 +176,7 @@ export function createApp(env: Env, deps: AppDeps = {}) {
          createTurnNotifier({ calendar, push, log: logPush }),
          createPinboardService({ posted: createBoardNotifier({ push, log: logPush }).posted }),
          createChatService({ sent: createChatNotifier({ push, delayMs: deps.chatBundleMs ?? CHAT_BUNDLE_MS, log: logPush }).sent }),
-         createMoneyService({ added: createMoneyNotifier({ push, log: logPush }).added }),
+         createMoneyService({ receiptDir: env.RECEIPT_UPLOAD_DIR, added: createMoneyNotifier({ push, log: logPush }).added }),
       ),
    )
    // Calendar apps fetch subscribed feeds without a session; the secret link is the key.

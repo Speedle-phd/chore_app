@@ -124,3 +124,41 @@ export function settleUp(net: ReadonlyMap<string, number>): Transfer[] {
    }
    return transfers
 }
+
+export type StatsExpense = { date: string; category: MoneyCategory; amountCents: number; shares: readonly Share[] }
+export type CategoryTotal = { category: MoneyCategory; totalCents: number; mineCents: number }
+export type MonthStats = { month: string; totalCents: number; mineCents: number; categories: CategoryTotal[] }
+
+/** Months `from`–`to` (`YYYY-MM`, inclusive), oldest first. */
+export function monthRange(from: string, to: string): string[] {
+   const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1
+   const months: string[] = []
+   for (let i = index(from); i <= index(to); i++) months.push(`${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`)
+   return months
+}
+
+/**
+ * Spending per month (user decision: the household's total and my share, per month and
+ * category). Every month of the range is listed, empty ones with 0; categories within a month
+ * largest first, without empty ones. Payments aren't spending and aren't passed in.
+ */
+export function moneyStats(expenses: readonly StatsExpense[], meId: string, months: readonly string[]): MonthStats[] {
+   const byMonth = new Map(months.map((month) => [month, { month, totalCents: 0, mineCents: 0, categories: new Map<MoneyCategory, CategoryTotal>() }]))
+   for (const e of expenses) {
+      const bucket = byMonth.get(e.date.slice(0, 7))
+      if (!bucket) continue
+      const mine = e.shares.filter((s) => s.memberId === meId).reduce((sum, s) => sum + s.cents, 0)
+      bucket.totalCents += e.amountCents
+      bucket.mineCents += mine
+      const category = bucket.categories.get(e.category) ?? { category: e.category, totalCents: 0, mineCents: 0 }
+      category.totalCents += e.amountCents
+      category.mineCents += mine
+      bucket.categories.set(e.category, category)
+   }
+   return [...byMonth.values()].map((b) => ({
+      month: b.month,
+      totalCents: b.totalCents,
+      mineCents: b.mineCents,
+      categories: [...b.categories.values()].sort((x, y) => y.totalCents - x.totalCents || MONEY_CATEGORIES.indexOf(x.category) - MONEY_CATEGORIES.indexOf(y.category)),
+   }))
+}

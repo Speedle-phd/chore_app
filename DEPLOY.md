@@ -26,7 +26,9 @@ servers, so subscribing only works on a public deployment, not on `localhost`.
 Recipe import (Recipes → Import from link) makes the backend fetch the given web
 page and its photo, so the backend needs outbound HTTP/HTTPS. It refuses private
 and local addresses on its own. Recipe photos are stored next to the avatars
-(`/app/uploads/recipes`, same `avatar_uploads` volume), so back up that volume.
+(`/app/uploads/recipes`, same `avatar_uploads` volume), and so are receipt photos
+from household money (`/app/uploads/receipts`; not public, served only to the
+household through the API), so back up that volume.
 
 ## Requirements
 

@@ -1,6 +1,6 @@
 # Plan: Household money (Haushaltskasse)
 
-Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extras.md)). Phase 1 done (uncommitted); phases 2 and 3 next.
+Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extras.md)). All three phases done (uncommitted).
 
 ## User decisions (2026-12-13)
 
@@ -45,9 +45,49 @@ Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extr
 - Receipt upload/replace/remove on an expense, served via the authenticated route; deleted with the expense and the household.
 - Shopping: after "Clear basket", the toast offers "Add as expense" and opens the expense dialog filled in (list name, Groceries, today, me as payer, everyone split equally).
 
+**Phase 2 built (2026-12-13).** App choices on the way:
+- **Statistics** are a tab on the Money page (`?tab=stats`): period 6 / 12 / 24 months (default 12, ending this month), tiles (household spent, your share with its percentage, household average per month), "Spending per month" as stacked columns (your share at the base, everyone else's above; keyboard/pointer read-out and a table like the chores chart), "By category" bars for the whole period or one month. Server `GET …/money/stats?from&to` (at most 36 months; `domain/money.ts moneyStats`).
+- **Chart colours:** your share is solid `chart-1`, the rest an opaque tint of it (new token `--color-chart-1-soft`, 32 % chart-1 on the card colour), because the existing `chart-1`/`chart-2` pairs failed the colour-blindness / separation check in most themes. Validated in all 7 themes: separation ΔE 32–40 (normal and colour-blind). The tint is below 3:1 against the card, so every value is also given as text (status read-out, tooltip, table, category amounts).
+- **Receipts:** one photo per expense, added/replaced/removed in the expense dialog (uploaded after the expense is saved; if only the photo fails, the expense is kept and a toast says so), by who entered it or admins/owners; anyone in the household views it (receipt button on the entry → dialog, "Open full size"). Served `private, max-age=86400` with a version in the URL; `RECEIPT_UPLOAD_DIR` (default `uploads/receipts`, the existing volume). Deleted with the expense and the household.
+- **Basket → expense:** after "Clear basket", a card above the list asks "Paid for this shop?"; "Add as expense" opens the dialog with the list's name, Groceries, today, me as payer, all accounts split equally and the focus in the amount. It disappears after saving or "No thanks" (×); cancelling the dialog keeps it.
+
+**Phase 2 verified (2026-12-13):** backend 849 tests (new: `moneyStats`/`monthRange` unit tests; integration: stats per month/category without payments, other member's share, 36/37-month limit, strangers 404; receipts: long receipt kept 1:6 inside 1600 px as WebP, household member can view with private caching, not under `/uploads`, signed out 401, other household 404, non-creator 403, replace removes the old file, remove, refused non-images, deleting the expense / the household deletes files); frontend 307. Browser (dev stack, Edge, German locale, Ada desktop + Ben phone), 28/28: stats tab from the URL, tiles 955,00 € / 470,00 € / 49 %, keyboard End/← read out "Dezember 2026: household 15,00 €, your share 0,00 €" and October, table 12 rows, categories Rent → Groceries → Leisure and for December only, 6 months → average 159,17 €, phone dark without horizontal scroll, receipt preview in the dialog, Ben sees the receipt at 300×600 (not cropped), signed out 401, basket cleared → offer → dialog prefilled with focus in the amount → added, offer gone, Ben sees the entry; axe clean (stats desktop light / phone dark, dialogs, receipt dialog, shopping); no page errors. Test users deleted; the dev uploads volume has no receipts left.
+
 ### Phase 3: recurring (M)
 
 - Model `RecurringExpense` (template + schedule + next due), domain `dueDates(schedule, from, to)` + tests.
 - Manage recurring entries on the Money page (list, add, edit, stop); the worker adds due expenses (idempotent).
+
+**Phase 3 built (2026-12-13).** App choices on the way:
+- **Schedule:** every 1–12 weeks / months / years from the first payment, optionally until an end date (inclusive). Every due date counts from the first payment (`domain/moneyRecurring.ts`, Temporal with `overflow: 'constrain'`): the 31st becomes the 30th or 28th/29th in shorter months and is back on the 31st afterwards; 29 February becomes 28 February.
+- **Adding:** a new expense gets "Repeats, like a subscription or rent" in the expense dialog (date becomes "First payment", no receipt). Saving one that is due today adds today's expense at once; the worker (every 15 min, job `money/recurringJob.ts`) adds the rest on the due date in the time zone of who set it up (their account's zone, else Europe/Berlin). A first payment in the past starts from today: missed dates are never back-filled. After downtime the worker catches up, at most 12 dates per entry and run.
+- **Never twice:** a unique index on (recurring entry, date) makes runs and edits idempotent, also when two runs overlap.
+- **Added expenses** are ordinary expenses (editable/deletable one by one, receipt can be added), created as by who set it up, marked "Recurring" in the list. No push for them (they would arrive every month); the live update still refreshes open pages when saved in the app (the worker has no socket server, so worker-added ones show on the next load or refresh).
+- **Editing** (who set it up, or admins/owners) applies from today on; expenses already added stay. **Stop** deletes the entry, added expenses stay. Shown in a "Recurring" section on the Overview tab (only when there is one): "Monthly · next 13 Jan 2027 · until …", ended ones last.
+- Deleting the household deletes its recurring entries.
+
+**Phase 3 verified (2026-12-13):** backend 863 tests (domain: due dates from the start, month ends, weeks/years, first on or after, due up to today with max and end, local date; integration: added today at once with `recurringId`, list with next due, live notice, no push; past first payment not back-filled; worker Berlin midnight, two overlapping runs add once; catch-up 4 weekly + 12 + 12, yearly, end date stops it, ended last; New York time zone; edit from today without a double, new amount next time, stop keeps expenses; creator/admin 200, member 403, strangers 404; validation (interval 0/13, unknown unit, invalid date, end before start, `date` field, profile payer, wrong exact split); household deletion), frontend 308. Browser (dev stack, Edge, German locale, Ada desktop + Ben phone), 27/27: "Repeats" shows interval/unit/until and hides the receipt, interval 0 refused, added Netflix monthly from today with today's expense marked "Recurring", Ben sees it without a menu (member), phone without horizontal scroll, edit dialog keeps values, 19,99 € every 3 months shows live on Ben's phone and adds no second expense today, Stop with explanation keeps the expense, axe clean (dialog, page light, dark with an end date), no page errors. Worker restarted on the dev stack: starts and runs without errors. Test users deleted, no recurring entries left.
+
+**Review fixes (2026-12-13, hearth-reviewer over all three phases):**
+- Someone leaving (or deleting their account) **ends the recurring expenses they pay or share in** (app choice: otherwise they would keep owing or being owed every month); they stay listed as "ended", added expenses stay.
+- Editing keeps the split's saved order, so the odd cent doesn't move to someone else when an expense is saved unchanged (`savedOrderFirst`).
+- "Add expense" on the Statistics tab switches to Overview and opens the dialog (it did nothing there).
+- The worker moves an entry on only if its position and schedule are still the ones it read; an edit always writes its own next date.
+- A receipt only replaces the file that was read; a lost race deletes the new file and answers 409.
+- The page shows loading / retry for the household's members; the end-date error is tied to its date picker.
+- Verified: backend 866, frontend 310; browser 10/10 (stats-tab button, odd cent kept, end-date error linked, axe) and the phase 3 script again 27/27.
+
+**Second review round (2026-12-13):**
+- Editing a recurring expense only takes current accounts (a one-off expense still keeps people who left): saving an entry that ended because someone left can't charge them again. The edit dialog leaves them out (payer falls back to me) and says that saving an ended entry starts it again.
+- Deleting an expense deletes the photo of the record actually deleted; the receipt 409 path has a test.
+- **Category icons** (user request): each category has an icon (`features/money/CategoryIcon.tsx`, lucide: cart, spray can, key, bolt, wifi, shield, ticket, bus, "more") on expense and recurring rows and in "By category"; decorative, the name is always written next to it.
+- Verified: backend 867, frontend 310; browser scripts phase 2 28/28, phase 3 27/27, fixes 10/10.
+
+**Third review round (2026-12-13):** no bugs; small points fixed:
+- After saving a recurring expense the server checks again that everyone in it is still in the household; if someone left during the save it ends instead of charging them (a leave either lands before that check or ends the entry after the save).
+- Editing an entry someone left says so ("Someone who left the household was taken out of this one. Check who pays and the split before saving.").
+- An unknown category (an older app version after a new category is added) shows the "other" icon instead of breaking the page.
+- Tests: the leave-during-save race, the restarted entry's stored payer and split; mocks restored in `finally`.
+- Verified: backend 868, frontend 310; browser fixes script 13/13 (note shown, payer falls back to me, nobody ticked, axe).
 
 Each phase ends with tests, a browser check (desktop + phone, light + dark, axe) and a HANDOFF update.

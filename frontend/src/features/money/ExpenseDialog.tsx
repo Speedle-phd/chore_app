@@ -11,8 +11,26 @@ import FormAlert from '@/features/auth/FormAlert'
 import { selectClass } from '@/features/calendar/styles'
 import type { Member } from '@/features/households/householdsApi'
 import { cn } from '@/lib/utils'
-import { CATEGORY_LABELS, euro, euroInput, MAX_AMOUNT_CENTS, MAX_WEIGHT, MONEY_CATEGORIES, parseEuro, previewSplit, today, type MoneyCategory, type SplitMode } from './format'
-import { useSaveExpense, type Expense, type ExpenseInput } from './moneyApi'
+import {
+   CATEGORY_LABELS,
+   euro,
+   euroInput,
+   MAX_AMOUNT_CENTS,
+   MAX_INTERVAL,
+   MAX_WEIGHT,
+   MONEY_CATEGORIES,
+   parseEuro,
+   previewSplit,
+   REPEAT_UNITS,
+   savedOrderFirst,
+   today,
+   unitWord,
+   type MoneyCategory,
+   type RepeatUnit,
+   type SplitMode,
+} from './format'
+import { useReceipt, useSaveExpense, useSaveRecurring, type Expense, type ExpenseInput, type RecurringExpense } from './moneyApi'
+import { ReceiptField, type ReceiptChoice } from './ReceiptField'
 
 const MODES: { mode: SplitMode; label: string; hint: string }[] = [
    { mode: 'equal', label: 'Equally', hint: 'Everyone ticked pays the same.' },
@@ -25,13 +43,18 @@ export type ExpenseDraft = Partial<Pick<ExpenseInput, 'title' | 'category'>>
 
 type Row = { memberId: string; on: boolean; weight: string; amount: string }
 
-/** Add or edit an expense: amount, what for, who paid, and how it's split. */
+/**
+ * Add or edit an expense: amount, what for, who paid, and how it's split. A new one can repeat
+ * ("Netflix, monthly"): then it's saved as a recurring expense that Hearth adds on each due date.
+ */
 export function ExpenseDialog({
    householdId,
    people,
    meId,
    expense,
+   recurring = null,
    draft,
+   onSaved,
    onClose,
 }: {
    householdId: string
@@ -39,29 +62,51 @@ export function ExpenseDialog({
    people: { id: string; member: Member | undefined }[]
    meId: string
    expense: Expense | null
+   /** A recurring expense to edit (then `expense` is null). */
+   recurring?: RecurringExpense | null
    draft?: ExpenseDraft
+   /** After a successful save, before closing. */
+   onSaved?: () => void
    onClose: () => void
 }) {
    const id = useId()
-   const save = useSaveExpense(householdId)
-   const [title, setTitle] = useState(expense?.title ?? draft?.title ?? '')
-   const [amountText, setAmountText] = useState(expense ? euroInput(expense.amountCents) : '')
-   const [category, setCategory] = useState<MoneyCategory>(expense?.category ?? draft?.category ?? 'groceries')
-   const [date, setDate] = useState(expense?.date ?? today())
-   const [payerId, setPayerId] = useState(expense?.payerId ?? meId)
-   const [mode, setMode] = useState<SplitMode>(expense?.split.mode ?? 'equal')
+   const saveExpense = useSaveExpense(householdId)
+   const saveRecurring = useSaveRecurring(householdId)
+   const editing = expense ?? recurring
+   const [repeats, setRepeats] = useState(Boolean(recurring))
+   const save = repeats ? saveRecurring : saveExpense
+   const [title, setTitle] = useState(editing?.title ?? draft?.title ?? '')
+   const [amountText, setAmountText] = useState(editing ? euroInput(editing.amountCents) : '')
+   const [category, setCategory] = useState<MoneyCategory>(editing?.category ?? draft?.category ?? 'groceries')
+   const [date, setDate] = useState(expense?.date ?? recurring?.schedule.startDate ?? today())
+   const [unit, setUnit] = useState<RepeatUnit>(recurring?.schedule.unit ?? 'month')
+   const [intervalText, setIntervalText] = useState(String(recurring?.schedule.interval ?? 1))
+   const [endDate, setEndDate] = useState(recurring?.schedule.endDate ?? '')
+   const [payerId, setPayerId] = useState(editing && people.some((p) => p.id === editing.payerId) ? editing.payerId : meId)
+   const [mode, setMode] = useState<SplitMode>(editing?.split.mode ?? 'equal')
    const [rows, setRows] = useState<Row[]>(() =>
-      people.map((p) => {
-         const saved = expense?.split.people.find((s) => s.memberId === p.id)
+      savedOrderFirst(
+         people,
+         (editing?.split.people ?? []).map((s) => s.memberId),
+      ).map((p) => {
+         const saved = editing?.split.people.find((s) => s.memberId === p.id)
          return {
             memberId: p.id,
-            on: expense ? Boolean(saved) : true,
+            on: editing ? Boolean(saved) : true,
             weight: String(saved?.weight ?? 1),
             amount: saved?.cents !== undefined ? euroInput(saved.cents) : '',
          }
       }),
    )
    const [tried, setTried] = useState(false)
+   /** A recurring one only takes current accounts: who left was taken out (see MoneyView). */
+   const someoneLeft = Boolean(recurring) && [recurring?.payerId, ...(recurring?.split.people.map((p) => p.memberId) ?? [])].some((mid) => !people.some((p) => p.id === mid))
+   const [receipt, setReceipt] = useState<ReceiptChoice>({ kind: 'keep' })
+   const upload = useReceipt(householdId)
+   const busy = save.isPending || upload.isPending
+   const interval = /^\d+$/.test(intervalText.trim()) ? Number(intervalText) : 0
+   const intervalOk = interval >= 1 && interval <= MAX_INTERVAL
+   const endOk = !endDate || endDate >= date
 
    const amountCents = parseEuro(amountText)
    const amountOk = amountCents !== null && amountCents >= 1 && amountCents <= MAX_AMOUNT_CENTS
@@ -79,6 +124,8 @@ export function ExpenseDialog({
          : mode === 'exact' && splitPeople.some((p) => (p.cents ?? 0) < 0)
 
    const titleError = tried && !title.trim() ? 'What was it for?' : null
+   const intervalError = tried && repeats && !intervalOk ? `Repeat every 1 to ${MAX_INTERVAL}.` : null
+   const endError = tried && repeats && !endOk ? 'The end can’t be before the first payment.' : null
    const amountError = tried && !amountOk ? 'Enter an amount, like 12,50.' : null
    const splitError = !tried
       ? null
@@ -102,11 +149,39 @@ export function ExpenseDialog({
       e.preventDefault()
       setTried(true)
       if (!title.trim() || !amountOk || chosen.length === 0 || badPart || (mode === 'exact' && exactSum !== amountCents)) return
-      save.mutate(
-         { id: expense?.id ?? null, input: { title: title.trim(), amountCents, category, date, payerId, split: { mode, people: splitPeople } } },
+      const fields = { title: title.trim(), amountCents, category, payerId, split: { mode, people: splitPeople } }
+      if (repeats) {
+         if (!intervalOk || !endOk) return
+         saveRecurring.mutate(
+            { id: recurring?.id ?? null, input: { ...fields, schedule: { unit, interval, startDate: date, endDate: endDate || null } } },
+            {
+               onSuccess: () => {
+                  toast.success(recurring ? 'Recurring expense saved' : 'Recurring expense added')
+                  onSaved?.()
+                  onClose()
+               },
+            },
+         )
+         return
+      }
+      saveExpense.mutate(
+         { id: expense?.id ?? null, input: { ...fields, date } },
          {
-            onSuccess: () => {
+            onSuccess: async (saved) => {
+               // The photo goes up once the expense exists; if that fails the expense is still saved.
+               const file = receipt.kind === 'file' ? receipt.file : receipt.kind === 'remove' && saved.receiptUrl ? null : undefined
+               if (file !== undefined) {
+                  try {
+                     await upload.mutateAsync({ id: saved.id, file })
+                  } catch (error) {
+                     toast.error(`${expense ? 'Expense saved' : 'Expense added'}, but the receipt photo wasn’t: ${apiError(error).message}`)
+                     onSaved?.()
+                     onClose()
+                     return
+                  }
+               }
                toast.success(expense ? 'Expense saved' : 'Expense added')
+               onSaved?.()
                onClose()
             },
          },
@@ -117,11 +192,18 @@ export function ExpenseDialog({
       <Dialog open onOpenChange={(next) => !next && onClose()}>
          <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
             <DialogHeader>
-               <DialogTitle>{expense ? 'Edit expense' : 'New expense'}</DialogTitle>
-               <DialogDescription>Who paid, and who it was for.</DialogDescription>
+               <DialogTitle>{recurring ? 'Edit recurring expense' : expense ? 'Edit expense' : 'New expense'}</DialogTitle>
+               <DialogDescription>
+                  {recurring
+                     ? `Changes count from today on; expenses already added stay as they are.${recurring.nextDue === null ? ' It has ended: saving starts it again, unless its end date has passed.' : ''}`
+                     : 'Who paid, and who it was for.'}
+               </DialogDescription>
             </DialogHeader>
             <form id={`${id}-form`} onSubmit={submit} noValidate className='space-y-4'>
                {save.isError && <FormAlert tone='error' error={apiError(save.error)} />}
+               {someoneLeft && (
+                  <p className='rounded-lg bg-muted px-3 py-2 text-sm'>Someone who left the household was taken out of this one. Check who pays and the split before saving.</p>
+               )}
                <div className='grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]'>
                   <div className='space-y-1.5'>
                      <label htmlFor={`${id}-title`} className='text-sm font-medium'>
@@ -135,7 +217,7 @@ export function ExpenseDialog({
                         placeholder='e.g. Weekly shop'
                         aria-invalid={Boolean(titleError) || undefined}
                         aria-describedby={titleError ? `${id}-title-error` : undefined}
-                        autoFocus={!expense}
+                        autoFocus={!editing && !draft?.title}
                      />
                      {titleError && (
                         <p id={`${id}-title-error`} className='text-xs text-destructive'>
@@ -155,6 +237,7 @@ export function ExpenseDialog({
                         placeholder='0,00'
                         aria-invalid={Boolean(amountError) || undefined}
                         aria-describedby={amountError ? `${id}-amount-error` : undefined}
+                        autoFocus={!editing && Boolean(draft?.title)}
                      />
                      {amountError && (
                         <p id={`${id}-amount-error`} className='text-xs text-destructive'>
@@ -190,11 +273,81 @@ export function ExpenseDialog({
                   </div>
                   <div className='space-y-1.5'>
                      <span className='text-sm font-medium' aria-hidden>
-                        Date
+                        {repeats ? 'First payment' : 'Date'}
                      </span>
-                     <DatePicker value={date} onChange={(v) => v && setDate(v)} aria-label='Date' className='w-full' />
+                     <DatePicker value={date} onChange={(v) => v && setDate(v)} aria-label={repeats ? 'First payment' : 'Date'} className='w-full' />
                   </div>
                </div>
+
+               {!expense && !recurring && (
+                  <label className='flex min-h-9 w-fit cursor-pointer items-center gap-3 text-sm font-medium'>
+                     <Checkbox checked={repeats} onCheckedChange={setRepeats} />
+                     Repeats, like a subscription or rent
+                  </label>
+               )}
+               {repeats && (
+                  <fieldset className='space-y-3 rounded-xl border p-3'>
+                     <legend className='px-1 text-sm font-medium'>How often</legend>
+                     <div className='flex flex-wrap items-end gap-x-6 gap-y-3'>
+                        <div className='space-y-1.5'>
+                           <span className='text-sm' aria-hidden>
+                              Every
+                           </span>
+                           <div className='flex items-center gap-2'>
+                              <Input
+                                 inputMode='numeric'
+                                 value={intervalText}
+                                 onChange={(e) => setIntervalText(e.target.value)}
+                                 className='w-16 text-right'
+                                 aria-label='Repeat every'
+                                 aria-invalid={Boolean(intervalError) || undefined}
+                                 aria-describedby={intervalError ? `${id}-interval-error` : undefined}
+                              />
+                              <select value={unit} onChange={(e) => setUnit(e.target.value as RepeatUnit)} aria-label='Repeat unit' className={cn(selectClass, 'w-auto')}>
+                                 {REPEAT_UNITS.map((u) => (
+                                    <option key={u} value={u}>
+                                       {unitWord(u, intervalOk ? interval : 1)}
+                                    </option>
+                                 ))}
+                              </select>
+                           </div>
+                        </div>
+                        <div className='space-y-1.5'>
+                           <span className='text-sm' aria-hidden>
+                              Until (optional)
+                           </span>
+                           <div className='flex items-center gap-1'>
+                              <DatePicker
+                                 value={endDate}
+                                 onChange={setEndDate}
+                                 aria-label='Until (optional)'
+                                 invalid={Boolean(endError)}
+                                 aria-describedby={endError ? `${id}-end-error` : undefined}
+                                 className='w-44'
+                              />
+                              {endDate && (
+                                 <Button type='button' variant='ghost' size='sm' onClick={() => setEndDate('')}>
+                                    No end
+                                 </Button>
+                              )}
+                           </div>
+                        </div>
+                     </div>
+                     {intervalError && (
+                        <p id={`${id}-interval-error`} className='text-xs text-destructive'>
+                           {intervalError}
+                        </p>
+                     )}
+                     {endError && (
+                        <p id={`${id}-end-error`} className='text-xs text-destructive'>
+                           {endError}
+                        </p>
+                     )}
+                     <p className='text-xs text-muted-foreground'>
+                        {date < today() ? 'Hearth adds it on each due date from today on; earlier ones aren’t added.' : 'Hearth adds it on each due date, for the same people.'}
+                     </p>
+                  </fieldset>
+               )}
 
                <fieldset className='space-y-2'>
                   <legend className='mb-1.5 text-sm font-medium'>Split</legend>
@@ -253,13 +406,14 @@ export function ExpenseDialog({
                      </p>
                   )}
                </fieldset>
+               {!repeats && <ReceiptField existingUrl={expense?.receiptUrl ?? null} value={receipt} onChange={setReceipt} />}
             </form>
             <DialogFooter>
                <Button type='button' variant='ghost' onClick={onClose}>
                   Cancel
                </Button>
-               <Button type='submit' form={`${id}-form`} size='lg' className='px-4' disabled={save.isPending}>
-                  {save.isPending ? 'Saving…' : expense ? 'Save expense' : 'Add expense'}
+               <Button type='submit' form={`${id}-form`} size='lg' className='px-4' disabled={busy}>
+                  {busy ? 'Saving…' : editing ? 'Save' : repeats ? 'Add recurring expense' : 'Add expense'}
                </Button>
             </DialogFooter>
          </DialogContent>

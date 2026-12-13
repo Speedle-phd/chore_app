@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { entriesByMonth, monthsBefore, parseEuro, previewSplit, today } from './format'
+import { entriesByMonth, monthsBefore, parseEuro, previewSplit, repeatLabel, savedOrderFirst, today, unitWord } from './format'
 
 describe('parseEuro', () => {
    it.each([
@@ -69,5 +69,29 @@ describe('entriesByMonth', () => {
          ['2026-12', ['payment:pay', 'expense:late', 'expense:shop']],
          ['2026-11', ['expense:rent']],
       ])
+   })
+})
+
+describe('repeatLabel and unitWord', () => {
+   it('says once in a unit plainly, otherwise counts', () => {
+      expect(repeatLabel('week', 1)).toBe('Weekly')
+      expect(repeatLabel('month', 1)).toBe('Monthly')
+      expect(repeatLabel('year', 1)).toBe('Yearly')
+      expect(repeatLabel('month', 3)).toBe('Every 3 months')
+      expect(unitWord('week', 1)).toBe('week')
+      expect(unitWord('week', 2)).toBe('weeks')
+   })
+})
+
+describe('savedOrderFirst', () => {
+   const people = [{ id: 'ben' }, { id: 'ada' }, { id: 'cy' }]
+   it('puts the saved split in its order first, then the rest as given', () => {
+      expect(savedOrderFirst(people, ['ada', 'ben']).map((p) => p.id)).toEqual(['ada', 'ben', 'cy'])
+      expect(savedOrderFirst(people, []).map((p) => p.id)).toEqual(['ben', 'ada', 'cy'])
+   })
+   it('keeps the odd cent where it was when an edit is saved unchanged', () => {
+      // Ada entered 10,01 € for Ada and Ben: Ada's part is 5,01 €. Ben opens it (Ben is listed first for him).
+      const order = savedOrderFirst(people.slice(0, 2), ['ada', 'ben']).map((p) => ({ memberId: p.id }))
+      expect(previewSplit(1001, 'equal', order)?.get('ada')).toBe(501)
    })
 })
