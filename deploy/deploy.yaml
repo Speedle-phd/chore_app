@@ -1,0 +1,15 @@
+# How the server deploys this app (shared deploy: /opt/deploy on the server).
+# Read from the commit being deployed. All keys: /opt/deploy/configs/example.deploy.yaml
+images:
+  - ghcr.io/speedle-phd/hearth-web
+  - ghcr.io/speedle-phd/hearth-backend   # also runs worker
+  - ghcr.io/speedle-phd/hearth-mailer
+tag_var: HEARTH_TAG
+env_file: .env.production   # its COMPOSE_FILE picks compose.prod.yaml and compose.nginx.yaml
+services: [web, backend, worker, mailer]   # mongo is never pulled or upgraded
+wait_seconds: 300
+source_label: https://github.com/Speedle-phd/chore_app
+backup:
+  type: mongo
+  service: mongo
+  prefix: hearth

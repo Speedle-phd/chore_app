@@ -1,6 +1,6 @@
 # Plan: Household money (Haushaltskasse)
 
-Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extras.md)). All three phases done (uncommitted).
+Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extras.md)). All three phases done and committed (phase 1 in `596b582`, phases 2–3 and the review fixes in `af836b0`); four hearth-reviewer rounds, the last found nothing worth fixing.
 
 ## User decisions (2026-12-13)
 
@@ -89,5 +89,7 @@ Status: **chosen 2026-12-13** (feature 6 of [household-extras.md](household-extr
 - An unknown category (an older app version after a new category is added) shows the "other" icon instead of breaking the page.
 - Tests: the leave-during-save race, the restarted entry's stored payer and split; mocks restored in `finally`.
 - Verified: backend 868, frontend 310; browser fixes script 13/13 (note shown, payer falls back to me, nobody ticked, axe).
+
+**Fourth review round (2026-12-13):** nothing worth fixing; the race reasoning traced and confirmed. Optional, not done: let the leave-during-save test start today and assert no expense is added (and cover creating); move the "someone who left" note into the dialog description for screen readers. Accepted: a three-way race (edit with the leaver, the leave, a second edit without them) could end the second edit's entry.
 
 Each phase ends with tests, a browser check (desktop + phone, light + dark, axe) and a HANDOFF update.

@@ -140,30 +140,33 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
-  # Starts this commit's images on the server (deploy/deploy.sh there: backup, pull, start,
-  # wait for healthy, roll back on failure). The SSH key can only run that script.
-  # Secrets (Settings → Secrets and variables → Actions): SSH_HOST, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS.
+  # Starts this commit on the server. No secrets: GitHub signs a short-lived token for this
+  # repo and commit, the server checks it (https://speedle.dev/deploy) and deploys that commit:
+  # backup, pull, start, wait until healthy, roll back on failure.
   deploy:
     name: Deploy to the server
     needs: [images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: production # shows the deploy history on GitHub
+    permissions:
+      id-token: write # lets this job ask GitHub for the token; nothing else
     concurrency:
       group: deploy-production
       cancel-in-progress: false # never stop a deploy halfway
     steps:
       - name: Deploy ${{ github.sha }}
         env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          AUDIENCE: https://speedle.dev/deploy
+          DIGEST: ""
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # Only the server's own host key is accepted (no trust on first use).
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
-            "deploy@$SSH_HOST" "$GITHUB_SHA"
+          token="$(curl -sSf -G -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=$AUDIENCE" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
+          echo "::add-mask::$token"
+          body='{}'
+          [ -z "$DIGEST" ] || body="{\"digest\":\"$DIGEST\"}"
+          # The server streams the deploy log; its last line is "DEPLOY OK" or "DEPLOY FAILED (exit N)".
+          curl -sS -N --fail-with-body --max-time 1100 -X POST "$AUDIENCE" \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$body" | tee deploy.log
+          [ "$(tail -n 1 deploy.log)" = "DEPLOY OK" ]

@@ -1,6 +1,6 @@
 # Plan: Chore templates, rewards, pinboard and polls, guest page
 
-Status: **phases 1–3 done** (2026-11-16/17, uncommitted); **phase 3b (Board page, chat, better polls) done 2026-11-17** with follow-ups (post counts, chat fade + jump, emojis, reactions); **phase 3c (who is typing, reactions on the bubble) next**, then phase 4 (guest page). Features 10, 7, 12 and 13 from [household-extras.md](household-extras.md). Conventions: [../HANDOFF.md](../HANDOFF.md). The installable app ([holidays-packing-pwa.md](holidays-packing-pwa.md) phase 3) is postponed until after this (user decision 2026-11-16).
+Status: **all phases done and committed**: 1–3 (2026-11-16/17), 3b Board page, chat, better polls (2026-11-17, with follow-ups: post counts, chat fade + jump, emojis, reactions), 3c chat polish and 4 guest page (2026-11-18). Features 10, 7, 12 and 13 from [household-extras.md](household-extras.md). Conventions: [../HANDOFF.md](../HANDOFF.md). The installable app ([holidays-packing-pwa.md](holidays-packing-pwa.md) phase 3) is postponed until after this (user decision 2026-11-16).
 
 ## User decisions (2026-11-16)
 
