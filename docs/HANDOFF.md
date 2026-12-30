@@ -212,6 +212,7 @@ App choices (with reason):
 - Repeats limited to DAILY/WEEKLY/MONTHLY/YEARLY; ≤ 1000 instances per item; window ≤ 400 days.
 - A repeat at a local time that doesn't exist on a DST day is skipped and not counted (RFC 5545 §3.3.10, as `rrule-temporal` does).
 - Backend uses `temporal-polyfill` explicitly (host Node 24 has no `Temporal`; container Node 26 does). `rrule-temporal` pinned to 2.2.8 (2.2.9 was 2 days old).
+- Frontend `overrides` (2026-12-30): `workbox-build` 7.4.1 (newest, via `vite-plugin-pwa`) asks for `glob` ^11, which holds `minimatch` on the vulnerable 10.x; glob 14 is the first major on minimatch 11. Workbox only calls `globSync` to list the files to precache (checked: same files with glob 11 and 14). Remove the override once `workbox-build` itself depends on glob ≥ 14.
 - Calendar weeks start on Monday; phones open in the list view. Dates in dialogs use the browser locale (like the rest of the app); the grid uses FullCalendar's default English.
 - Calendar permissions: every member may create, edit, move and skip single occurrences; deleting a series (or "this and following") is for its creator or admin+ (`canDeleteCalendarItem`).
 - Entry replace is `PUT …/calendar-items/:id` (full body). Changing start, zone, all-day or the repeat rule drops skipped dates and single-occurrence changes (their keys no longer match); title/people/notes/end keep them.
